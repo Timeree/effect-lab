@@ -25,9 +25,10 @@ const cssTag = '<link rel="stylesheet" href="css/lab.css">';
 const jsTag = '<script type="module" src="src/web/app.js"></script>';
 if (!html.includes(cssTag) || !html.includes(jsTag)) throw new Error('index.html 结构变了，找不到要内联的样式或脚本标签');
 
+// 用函数式替换,避免打包代码里的 `$&`/`$1` 等被 String.replace 当特殊模式
 html = html
-  .replace(cssTag, `<style>\n${css}</style>`)
-  .replace(jsTag, `<script>\n${js}</script>`);
+  .replace(cssTag, () => `<style>\n${css}</style>`)
+  .replace(jsTag, () => `<script>\n${js}</script>`);
 
 if (/<script[^>]+src=|<link[^>]+href="(?!data:)/.test(html)) throw new Error('仍有外部资源引用，单文件打包不完整');
 
