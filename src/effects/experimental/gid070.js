@@ -1,11 +1,11 @@
 import { defineEffect, TAU, smoothstep, mix, spawn } from '../../core/index.js';
 
-// 现身汇聚：粒子从四周螺旋收拢成形，身形亮起后再缓缓散回外圈
+// 现身汇聚：粒子从四周螺旋收拢成能量核，随即又散回外圈
 export default defineEffect({
   id: 'exp.070',
   name: 'GID-070 现身汇聚',
   category: 'experimental',
-  desc: '发光粒子从四周螺旋向中心收拢，聚成半透明身形，随后又散回外圈',
+  desc: '发光粒子从四周螺旋向中心收拢，聚成明亮能量核，随后又散回外圈',
   loop: true,
   fps: 16,
   frames: 16,
@@ -36,29 +36,13 @@ export default defineEffect({
     const conv = 0.5 - 0.5 * Math.cos(t * TAU); // 0 外圈 → 1 中心 → 0 外圈
     const reveal = smoothstep(0.52, 0.97, conv);
     const spin = t * TAU; // 一圈刚好回到原点
-    // 身形轮廓：头 + 躯干 + 四肢的椭圆并集
-    const ell = (x, y, cx, cy, rx, ry) => Math.hypot((x - cx) / rx, (y - cy) / ry) - 1;
-    const bodySd = (x, y) => Math.min(
-      ell(x, y, 0, -0.34, 0.17, 0.18),
-      ell(x, y, 0, -0.12, 0.10, 0.14),
-      ell(x, y, 0, 0.04, 0.27, 0.27),
-      ell(x, y, 0, 0.22, 0.18, 0.12),
-      ell(x, y, -0.11, 0.40, 0.085, 0.16),
-      ell(x, y, 0.11, 0.40, 0.085, 0.16),
-      ell(x, y, -0.32, 0.02, 0.075, 0.19),
-      ell(x, y, 0.32, 0.02, 0.075, 0.19),
-    );
+    // 汇聚时的能量核（无固定形状，随粒子收拢而亮起）
     s.glow(0, 0, 0.72, col, 0.08 + reveal * 0.24, 2);
-    // 身形：在粒子收拢到中心时浮现
-    s.eachIn(0, 0, 0.68, (x, y, px, py) => {
-      const sd = bodySd(x, y);
-      if (sd > 0.45) return;
-      const edge = Math.exp(-Math.pow(sd / 0.2, 2)) * reveal;
-      const fill = (1 - smoothstep(0, 0.35, sd)) * reveal;
-      const tint = mix(col, core, 0.16 + edge * 0.48);
-      const v = fill * 0.06 + edge * 0.32;
-      if (v > 0.008) s.addPx(px, py, tint[0], tint[1], tint[2], Math.min(1, v));
-    });
+    if (reveal > 0.01) {
+      const rc = 0.09 + 0.2 * reveal;
+      s.glow(0, 0, rc * 2.8, col, reveal * 0.55, 2);
+      s.glow(0, 0, rc, core, reveal * 0.85, 2);
+    }
     // 收拢的粒子：带径向拖尾
     for (const m of c.motes) {
       const a = m.a + m.turn * spin + 0.32 * Math.sin(t * TAU + m.phase) * (1 - conv);

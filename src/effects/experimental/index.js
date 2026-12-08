@@ -1,6 +1,6 @@
 // 实验性分类特效清单(GID 编号 + 主题分段)
 // GID 约定:id = exp.<三位编号>,name 以 GID-<编号> 开头,文件名 gid<编号>.js
-// 主题分段:041-044 复合爆炸 | 053-060 元素/自然 | 061-068 状态/反馈 | 069-076 过渡/轨迹 | 077-078 AOE玩法
+// 主题分段:041-044 复合爆炸 | 053-059 元素/自然 | 061-068 状态/反馈 | 069-076 过渡/轨迹
 // (045-052 环境氛围、079-084 全屏后处理已移除:满屏内容当精灵用会被裁成方块)
 // 新增 = 新建 gid###.js + 在下面 import 并加进数组(编号不要与现有重复)
 
@@ -10,15 +10,13 @@ import gid042 from './gid042.js'; // GID-042 殉爆连锁
 import gid043 from './gid043.js'; // GID-043 岩浆迸发
 import gid044 from './gid044.js'; // GID-044 湮灭奇点
 
-// —— 53–60 元素 / 自然 ——
+// —— 53–59 元素 / 自然 ——
 import gid053 from './gid053.js'; // GID-053 水柱喷涌
 import gid054 from './gid054.js'; // GID-054 冰晶凝结
-import gid055 from './gid055.js'; // GID-055 落石岩崩
 import gid056 from './gid056.js'; // GID-056 龙卷风
 import gid057 from './gid057.js'; // GID-057 风刃疾风
 import gid058 from './gid058.js'; // GID-058 毒雾扩散
 import gid059 from './gid059.js'; // GID-059 荆棘藤蔓
-import gid060 from './gid060.js'; // GID-060 熔岩涌动
 
 // —— 61–68 状态 / 反馈 ——
 import gid061 from './gid061.js'; // GID-061 中毒
@@ -39,14 +37,9 @@ import gid074 from './gid074.js'; // GID-074 子弹时间拉丝
 import gid075 from './gid075.js'; // GID-075 闪烁重组
 import gid076 from './gid076.js'; // GID-076 空间裂缝
 
-// —— 77–78 AOE 玩法 ——
-import gid077 from './gid077.js'; // GID-077 AOE 预警
-import gid078 from './gid078.js'; // GID-078 环幕弹雨
-
 export default [
   gid041, gid042, gid043, gid044,
-  gid053, gid054, gid055, gid056, gid057, gid058, gid059, gid060,
+  gid053, gid054, gid056, gid057, gid058, gid059,
   gid061, gid063, gid064, gid065, gid066, gid067, gid068,
   gid069, gid070, gid071, gid072, gid073, gid074, gid075, gid076,
-  gid077, gid078,
 ];
