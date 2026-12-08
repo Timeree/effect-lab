@@ -1,4 +1,4 @@
-import { defineEffect, TAU, smoothstep, mix, hash2, sdNgon } from '../../core/index.js';
+import { defineEffect, TAU, fract, smoothstep, mix, hash2, sdNgon, spawn } from '../../core/index.js';
 
 // 闪烁重组：方块构成的符号在圆 / 方 / 三角之间变形，块面不断闪断、错位
 export default defineEffect({
@@ -18,6 +18,13 @@ export default defineEffect({
     { key: 'morph', label: '变形强度', type: 'range', min: 0, max: 1, step: 0.01 },
   ],
   post: { levels: 8, dither: 0.55, bloom: 0.3 },
+  init(c) {
+    // 从符号上剥落、向外漂移的方块碎片
+    c.frags = spawn(c.fork('frags'), 16, (r) => ({
+      a: r.angle(), rr: r.range(0.5, 0.72), out: r.range(0.1, 0.42),
+      ph: r.next(), size: r.range(0.5, 1.15), tint: r.next(), tw: r.next(),
+    }));
+  },
   render(c) {
     const { s, t, p } = c;
     const col = c.color('color'), col2 = c.color('color2'), core = c.color('core');
@@ -65,6 +72,38 @@ export default defineEffect({
         s.rect(x + ox, y + oy, size, size, hot, a, true);
         if (edge && h > 0.55) s.rect(x + ox, y + oy, size * 0.32, size * 0.32, core, a * 0.7, true);
       }
+    }
+    // 逐帧扫描故障带：一条被横向推歪的亮线
+    const gp = c.rngAt((c.frame | 0) * 13 + 3);
+    const gy = (gp.next() * 2 - 1) * 0.62;
+    const goff = (gp.next() - 0.5) * 0.16;
+    const gw = 0.42 + gp.next() * 0.36;
+    s.line(-gw + goff, gy, gw + goff, gy, 0.028, core, 0.06 + 0.12 * gp.next(), true, 0.35);
+    // 变形切换瞬间溅出的碎光射线
+    const edgeF = Math.min(f, 1 - f);
+    const burst = 1 - smoothstep(0, 0.14, edgeF);
+    if (burst > 0.01) {
+      for (let i = 0; i < 7; i++) {
+        const a = i * (TAU / 7) + t * TAU;
+        const r0 = 0.54, r1 = 0.62 + 0.22 * burst;
+        s.line(Math.cos(a) * r0, Math.sin(a) * r0, Math.cos(a) * r1, Math.sin(a) * r1,
+          0.012, mix(col, core, 0.5), burst * 0.28, true, 0.7);
+      }
+    }
+    // 脱落的方块碎片：边飘边闪，最后淡出
+    for (const g of c.frags) {
+      const u = fract(t + g.ph);
+      const fade = Math.sin(u * Math.PI);
+      if (fade <= 0.02) continue;
+      const a = g.a + 0.16 * Math.sin((u * 2 + g.tw) * TAU);
+      const rr = g.rr + g.out * u;
+      const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      const tw = 0.45 + 0.55 * Math.sin((u * 3 + g.tw) * TAU);
+      const size = cs * g.size * (0.7 + 0.4 * (1 - u));
+      const al = fade * tw * 0.55;
+      if (al < 0.02) continue;
+      s.rect(x, y, size, size, mix(col, col2, g.tint), al, true);
+      if (tw > 0.8) s.rect(x, y, size * 0.35, size * 0.35, core, al * 0.65, true);
     }
     s.glint(0, 0, 0.13 + 0.05 * beat, core, 0.55 + 0.35 * beat, t * TAU);
   },

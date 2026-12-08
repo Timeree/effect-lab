@@ -1,4 +1,4 @@
-import { defineEffect, TAU, clamp, smoothstep, spawn, eachParticle, boltPath } from '../../core/index.js';
+import { defineEffect, TAU, fract, clamp, smoothstep, spawn, eachParticle, boltPath, drawBolt } from '../../core/index.js';
 
 // 空间裂缝：锯齿状的裂隙从中间撕开，露出暗色缝隙与炽亮边缘
 export default defineEffect({
@@ -46,6 +46,16 @@ export default defineEffect({
       life: q.range(0.45, 0.8),
       size: q.range(0.008, 0.03),
     }));
+    // 从裂口飞溅出的细小电弧火花
+    c.sparks = spawn(c.fork('sparks'), 20, (q) => ({
+      x: q.range(-0.12, 0.14),
+      y: q.range(-0.92, 0.92),
+      vx: q.range(-0.5, 0.5),
+      vy: q.range(-0.38, 0.38),
+      delay: q.range(0, 0.55),
+      life: q.range(0.22, 0.48),
+      size: q.range(0.006, 0.016),
+    }));
   },
   render(c) {
     const { s, t, p } = c;
@@ -70,14 +80,44 @@ export default defineEffect({
       s.line(a0[0], a0[1], a1[0], a1[1], Math.max(w * 0.28, 0.0025), core, 0.24 + 0.55 * open, true, 0.1);
     }
     // 分叉裂纹：张开时闪烁
+    const jit = c.rngAt((c.frame | 0) * 11 + 2);
+    const jf = 0.78 + 0.44 * jit.next();
     for (const b of c.branches) {
-      const al = open * (0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * TAU * 2 + b.ph)));
+      const al = open * (0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * TAU * 2 + b.ph))) * jf;
       if (al < 0.02) continue;
       for (let i = 1; i < b.pts.length; i++) {
         const a0 = b.pts[i - 1], a1 = b.pts[i];
         const w = (0.004 + maxW * open * 0.4) * b.w;
         s.line(a0[0], a0[1], a1[0], a1[1], w * 3.2, col2, al * 0.28, true, 0.3);
         s.line(a0[0], a0[1], a1[0], a1[1], w, col, al * 0.8, true, 0.4);
+      }
+    }
+    // 沿裂口上下游走的能量脉冲（两端淡出，避免循环跳变）
+    const pu = fract(t);
+    const pulseEnv = Math.sin(Math.PI * pu);
+    if (pulseEnv > 0.02) {
+      const pulseY = -0.98 + pu * 1.96;
+      for (let i = 1; i < path.length; i++) {
+        const my = (path[i - 1][1] + path[i][1]) * 0.5;
+        const dp = Math.exp(-Math.pow((my - pulseY) / 0.12, 2));
+        if (dp < 0.02) continue;
+        s.line(path[i - 1][0], path[i - 1][1], path[i][0], path[i][1],
+          Math.max(0.004, 0.026 * open), core, dp * pulseEnv * 0.45, true, 0.15);
+      }
+    }
+    // 逐帧从裂缝边缘迸出的细电弧
+    if (open > 0.15) {
+      const cr = c.rngAt((c.frame | 0) * 37 + 5);
+      const span = Math.max(1, path.length - 4);
+      for (let i = 0; i < 3; i++) {
+        const idx = 2 + Math.floor(cr.next() * span);
+        const p0 = path[idx];
+        const ang = cr.next() * TAU;
+        const len = 0.035 + cr.next() * 0.11;
+        const ex = p0[0] + Math.cos(ang) * len;
+        const ey = p0[1] + Math.sin(ang) * len * 0.8;
+        const pts = boltPath(cr, p0[0], p0[1], ex, ey, 0.14, 2);
+        drawBolt(s, pts, 0.005, col2, core, open * (0.18 + 0.14 * cr.next()));
       }
     }
     // 撕开瞬间的中心爆闪
@@ -93,6 +133,15 @@ export default defineEffect({
       const y = m.y + m.vy * st.age;
       s.glow(x, y, st.size * 3.2, col, al * 0.35, 2);
       s.glint(x, y, st.size, core, al * 0.7, m.delay * TAU);
+    });
+    // 电弧火花：带着短拖尾向外飞散
+    eachParticle(c.sparks, t, (m, st) => {
+      const al = Math.sin(Math.PI * st.age) * open;
+      if (al < 0.02) return;
+      const x = m.x + m.vx * st.age * 0.9;
+      const y = m.y + m.vy * st.age;
+      s.line(x - m.vx * 0.03, y - m.vy * 0.03, x, y, 0.008, col2, al * 0.5, true, 0.8);
+      s.add(x, y, core, al * 0.65);
     });
   },
 });

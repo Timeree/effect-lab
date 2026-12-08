@@ -1,4 +1,4 @@
-import { defineEffect, TAU, mod, smoothstep, mix, hash2 } from '../../core/index.js';
+import { defineEffect, TAU, mod, fract, smoothstep, mix, hash2 } from '../../core/index.js';
 
 // 剑光拖尾：一道弧形刀光绕圈扫过，尾部留下长长的高光残痕
 export default defineEffect({
@@ -59,6 +59,20 @@ export default defineEffect({
       const gx = Math.cos(a) * (R + 0.02), gy = Math.sin(a) * (R + 0.02);
       const al = Math.pow(1 - lag / TRAIL, 1.7) * (0.5 + 0.5 * Math.sin(i * 2.1 + t * TAU * 2));
       s.glint(gx, gy, 0.045, core, al * 0.8, a);
+    }
+    // 从刀锋甩出的细碎光屑，沿切线向外飘散
+    for (let i = 0; i < 10; i++) {
+      const h1 = hash2(i, 61, c.rng.seed), h2 = hash2(i, 62, c.rng.seed), h3 = hash2(i, 63, c.rng.seed);
+      const u = fract(t * 2 + h1);
+      const lag = h2 * TRAIL * 0.82;
+      const a = head - lag;
+      const out = 0.12 + 0.55 * u;
+      const al = Math.sin(u * Math.PI) * Math.pow(1 - lag / TRAIL, 1.3) * (0.35 + 0.35 * h3);
+      if (al < 0.02) continue;
+      const x = Math.cos(a) * (R + out), y = Math.sin(a) * (R + out);
+      const x0 = Math.cos(a) * (R + out * 0.35), y0 = Math.sin(a) * (R + out * 0.35);
+      s.line(x0, y0, x, y, 0.011, col, al * 0.65, true, 0.85);
+      s.glint(x, y, 0.018 + 0.022 * h3, core, al * 0.8, a);
     }
   },
 });

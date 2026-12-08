@@ -45,6 +45,20 @@ export default defineEffect({
       wob: rg.range(0, TAU),
       size: rg.range(0.008, 0.02),
     }));
+    // 从雾团边缘垂落的毒液滴
+    c.drips = spawn(c.fork('drips'), 12, (rg) => ({
+      phase: rg.range(0, 1), a: rg.angle(), d: rg.range(0.45, 0.95),
+      size: rg.range(0.012, 0.026), speed: rg.int(1, 2),
+    }));
+    // 贴着雾体边缘向上飘的细长瘴气须
+    c.tendrils = [];
+    const rt = c.fork('tendrils');
+    for (let i = 0; i < 6; i++) {
+      c.tendrils.push({
+        a: rt.angle(), d: rt.range(0.5, 1.0), h: rt.range(0.28, 0.55),
+        phase: rt.range(0, TAU), size: rt.range(0.05, 0.1), wob: rt.range(0.02, 0.06),
+      });
+    }
   },
   render(c) {
     const { s, t, p, noise } = c;
@@ -90,6 +104,31 @@ export default defineEffect({
       s.puff(x + 0.04 * Math.cos(pf.phase), y - 0.035, sz * 0.7, mix(murk, col, 0.55), a * 0.36, 0.55, pf.seed + 5, 0.5);
     }
 
+    // 边缘向上飘的瘴气须：几段柔团连成波浪，增加雾体的有机轮廓
+    for (const tn of c.tendrils) {
+      const bx = Math.cos(tn.a) * R * tn.d;
+      const by = Math.sin(tn.a) * R * tn.d * 0.8 - 0.04;
+      const sway = 0.04 * Math.sin(t * TAU + tn.phase);
+      for (let k = 0; k < 4; k++) {
+        const q = (k + 1) / 4;
+        const x = bx + sway * q + tn.wob * Math.sin(t * TAU * 2 + tn.phase + q * 3);
+        const y = by - tn.h * q;
+        const a = (1 - q) * 0.11 * (0.6 + 0.4 * Math.sin(t * TAU + tn.phase));
+        if (a <= 0.008) continue;
+        s.puff(x, y, tn.size * (0.55 + 0.5 * q), mix(murk, col, 0.35 + q * 0.4), a, 0.7,
+          tn.phase * 5 + k * 2.7, 0.5, true);
+      }
+    }
+
+    // 地面毒液池：缓慢起伏的液面与向外扩张的黏稠波纹
+    const poolR = R * (0.85 + 0.04 * Math.sin(t * TAU));
+    for (let k = 0; k < 2; k++) {
+      const ph = fract(t + k * 0.5);
+      const rr = poolR * (0.28 + 0.72 * ph);
+      const a = Math.sin(Math.PI * ph) * 0.16;
+      s.ring(0, 0.84, rr, 0.016, mix(col, core, 0.25), a, 0.9, true);
+    }
+
     // 上升的毒气泡：透明外壳 + 一点偏心高光
     for (const b of c.bubbles) {
       const ph = fract(t + b.phase);
@@ -103,6 +142,20 @@ export default defineEffect({
       s.ring(x, y, rr, 0.019, core, a, 0.7, true);
       s.ring(x, y, rr * 0.78, 0.009, col, a * 0.8, 0.7, true);
       s.disc(x - rr * 0.3, y - rr * 0.3, rr * 0.22, core, a * 0.9, 0.5, true);
+    }
+
+    // 从雾缘垂下的毒液滴：拉出细丝后坠下
+    for (const dr of c.drips) {
+      const ph = fract(t * dr.speed + dr.phase);
+      const env = Math.sin(Math.PI * ph);
+      if (env <= 0.04) continue;
+      const bx = Math.cos(dr.a) * R * dr.d;
+      const by = Math.sin(dr.a) * R * dr.d * 0.55 + 0.08;
+      const y = by + 0.34 * ph * ph;
+      const a = env * 0.65;
+      s.line(bx, by - 0.05 * env, bx, y, dr.size * 0.7, mix(col, murk, 0.4), a, true, 0.9, 0.7);
+      s.disc(bx, y, dr.size, mix(col, core, 0.35), a * 0.85, 0.5, true);
+      s.add(bx, y, core, a * 0.4);
     }
 
     // 悬浮孢子：细小的绿色星点

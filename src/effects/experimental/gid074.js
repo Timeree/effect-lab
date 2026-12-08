@@ -46,6 +46,19 @@ export default defineEffect({
       const al = Math.sin(Math.PI * u) * 0.14;
       s.ring(0, 0, r, 0.014, col2, al, 0.8);
     }
+    // 被时间凝固的碎屑：沿径向缓慢漂移并明灭
+    for (let i = 0; i < 14; i++) {
+      const h1 = hash2(i, 11, seed), h2 = hash2(i, 12, seed), h3 = hash2(i, 13, seed);
+      const u = fract(t + h1);
+      const a = h2 * TAU + 0.05 * Math.sin(t * TAU + h3 * TAU);
+      const rr = 0.12 + (0.22 + 0.72 * h3) * u;
+      const fade = Math.sin(u * Math.PI);
+      if (fade < 0.02) continue;
+      const x = Math.cos(a) * rr, y = Math.sin(a) * rr * 0.9;
+      const al = fade * (0.22 + 0.34 * h3);
+      if (h1 > 0.55) s.line(x * 0.95, y * 0.95, x, y, 0.008, col, al * 0.45, true, 0.9);
+      s.add(x, y, h2 > 0.5 ? core : col2, al);
+    }
     // 中心冻结的亮核与镜头光斑
     s.glow(0, 0, 0.55, col, 0.34, 2);
     s.glow(0, 0, 0.18, core, 0.55, 2);

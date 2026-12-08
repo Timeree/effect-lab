@@ -95,9 +95,36 @@ export default defineEffect({
       vx: rg.range(-0.16, 0.16), vy: rg.range(-1.9, -0.75),
       drag: rg.range(1.1, 1.8), g: 0.5, size: rg.range(0.012, 0.026),
     }));
+    // 高温火星：从裂缝与柱顶溅出，短命、快速下坠
+    c.sparks = spawn(c.fork('spark'), 26, (rg) => {
+      const a = rg.angle(), v = rg.range(0.6, 1.7);
+      return {
+        delay: rg.range(0.14, 0.42), life: rg.range(0.18, 0.34),
+        x: rg.range(-0.24, 0.24), y: rg.range(0.02, 0.2),
+        vx: Math.cos(a) * v, vy: rg.range(-1.7, -0.6),
+        drag: rg.range(1.6, 2.6), g: 1.5, size: rg.range(0.01, 0.02),
+      };
+    });
+    // 冷却后飘落的火山灰，补足爆发结束后的余韵
+    c.ash = spawn(c.fork('ash'), 16, (rg) => ({
+      delay: rg.range(0.5, 0.78), life: rg.range(0.22, 0.34),
+      x: rg.range(-0.46, 0.46), y: rg.range(-0.42, -0.08),
+      vx: rg.range(-0.1, 0.1), vy: rg.range(0.05, 0.2),
+      drag: 0.7, g: 0.35, size: rg.range(0.01, 0.022),
+      spin: rg.range(-3, 3), rot: rg.angle(),
+    }));
+    // 裂缝上零星闪烁的余温颗粒
+    c.seamSparks = [];
+    const rs = c.fork('seam');
+    for (let i = 0; i < 24; i++) {
+      c.seamSparks.push({
+        crack: rs.int(0, c.cracks.length - 1), u: rs.range(0.15, 0.95),
+        off: rs.range(-0.01, 0.01), phase: rs.range(0, TAU), speed: rs.int(1, 3),
+      });
+    }
   },
   render(c) {
-    const { s, t, p, noise } = c;
+    const { s, t, p, noise, frame } = c;
     const GX = 0, GY = 0.22;
     const col = c.color('color'), core = c.color('core'), seam = c.color('seam');
     const smokeCol = c.color('smoke'), rock = c.color('rock');
@@ -122,8 +149,19 @@ export default defineEffect({
 
     // 2) 地面裂缝：焦痕 + 炽热缝，先短后长地蔓延
     const grow = smoothstep(-0.02, 0.16, t);
-    const crackHeat = (1 - smoothstep(0.58, 0.95, t)) * (0.78 + 0.22 * noise.n2(t * 3.1, 1.7));
+    const seamFlick = 0.86 + 0.14 * c.rngAt(frame * 11 + 3).next();
+    const crackHeat = (1 - smoothstep(0.58, 0.95, t)) * (0.78 + 0.22 * noise.n2(t * 3.1, 1.7)) * seamFlick;
     if (grow > 0.01) {
+      // 裂缝根部的地面焦痕，先铺一层暗色
+      const scorch = 0.34 * smoothstep(0, 0.14, t) * (1 - smoothstep(0.7, 1, t));
+      if (scorch > 0.01) {
+        s.eachIn(GX, GY, 0.62, (x, y, px, py) => {
+          const dd = Math.hypot(x - GX, y - GY);
+          const nn = noise.fbm2(x * 5 + 2, y * 5 - 4, 3);
+          const a = scorch * Math.pow(Math.max(0, 1 - dd / 0.6), 1.2) * (0.4 + 0.9 * nn);
+          if (a > 0.01) s.overPx(px, py, rock[0] * 0.5, rock[1] * 0.45, rock[2] * 0.4, a * 0.5);
+        });
+      }
       for (const cr of c.cracks) {
         const segs = cr.pts.length - 1;
         const cut = grow * segs;
@@ -135,9 +173,48 @@ export default defineEffect({
           const by = a0[1] + (a1[1] - a0[1]) * f;
           const x0 = GX + a0[0], y0 = GY + a0[1];
           const x1 = GX + bx, y1 = GY + by;
+          s.line(x0, y0, x1, y1, cr.w * 2.6, rock, 0.5 * grow * (1 - smoothstep(0.82, 1, t)), false, 0, 0.8);
           s.line(x0, y0, x1, y1, cr.w * 1.9, rock, 0.62 * grow * (1 - smoothstep(0.82, 1, t)), false, 0, 0.8);
+          s.line(x0, y0, x1, y1, cr.w * 1.35, seam, crackHeat * 0.22, true, 0, 0.9);
           s.line(x0, y0, x1, y1, cr.w * 0.8, seam, crackHeat * 0.85, true, 0, 0.6);
           s.line(x0, y0, x1, y1, cr.w * 0.3, core, crackHeat * 0.65, true, 0, 0.6);
+        }
+      }
+      // 裂缝蔓延的锋头：一簇更亮的火星，说明岩浆在往前顶
+      const tipA = smoothstep(0, 0.12, t) * (1 - smoothstep(0.38, 0.62, t));
+      if (tipA > 0.01) {
+        for (const cr of c.cracks) {
+          const segs = cr.pts.length - 1;
+          const cut = grow * segs;
+          if (cut >= segs) continue;
+          const j = Math.floor(cut);
+          const f = cut - j;
+          const a0 = cr.pts[j], a1 = cr.pts[j + 1];
+          const tx = GX + a0[0] + (a1[0] - a0[0]) * f;
+          const ty = GY + a0[1] + (a1[1] - a0[1]) * f;
+          const flick = 0.6 + 0.4 * noise.n2(t * 9 + cr.seed, cr.seed);
+          s.glow(tx, ty, cr.w * 4.2, mix(seam, core, 0.4), tipA * flick * 0.6, 1.6);
+          s.glint(tx, ty, cr.w * 3.4, core, tipA * flick * 0.5, t * 3 + cr.seed, 0.12);
+        }
+      }
+      // 裂缝上的余温颗粒：逐帧闪烁，像缝里翻起的火星
+      const sparkA = (1 - smoothstep(0.62, 0.98, t)) * smoothstep(0.05, 0.2, t);
+      if (sparkA > 0.01) {
+        for (const sp of c.seamSparks) {
+          const cr = c.cracks[sp.crack];
+          const segs = cr.pts.length - 1;
+          if (grow * segs < sp.u * segs) continue;
+          const k = sp.u * segs;
+          const j = Math.min(segs - 1, Math.floor(k));
+          const f = k - j;
+          const a0 = cr.pts[j], a1 = cr.pts[j + 1];
+          const x = GX + a0[0] + (a1[0] - a0[0]) * f;
+          const y = GY + a0[1] + (a1[1] - a0[1]) * f + sp.off;
+          const tw = 0.5 + 0.5 * Math.sin(t * TAU * sp.speed + sp.phase);
+          const a = sparkA * tw * tw;
+          if (a <= 0.02) continue;
+          s.add(x, y, mix(seam, core, 0.5), a * 0.7);
+          if (a > 0.4) s.glow(x, y, cr.w * 2.6, core, a * 0.35, 1.7);
         }
       }
     }
@@ -166,8 +243,12 @@ export default defineEffect({
           if (k > h) h = k;
         }
         if (h <= 0) return;
-        const n = noise.fbm2(x * f + 3, y * f + 9, 3);
-        s.heatPx(px, py, Math.pow(h, 0.85) * (0.42 + 1.0 * n) * fireHeat * 0.9);
+        // 域扭曲 + 随时间翻滚的湍流，让火球每一帧都在翻卷而不是定格
+        const wx = x + 0.09 * (noise.n2(x * 2.6 + 7 + t * 1.6, y * 2.6 - 3) - 0.5);
+        const wy = y + 0.09 * (noise.n2(x * 2.6 - 4, y * 2.6 + 8 - t * 1.3) - 0.5);
+        const n = noise.fbm2(wx * f + 3 + t * 2.4, wy * f + 9 - t * 1.9, 3);
+        const billow = noise.pfbm2(wx * 3.1 + 5, wy * 3.1 - t * 3, 4, 2);
+        s.heatPx(px, py, Math.pow(h, 0.85) * (0.38 + 1.0 * n) * (0.72 + 0.42 * billow) * fireHeat * 0.92);
       });
     }
     for (let i = 0; i < c.columns.length; i++) {
@@ -248,12 +329,38 @@ export default defineEffect({
       s.line(x, y, x - em.vx * 0.02, y - em.vy * 0.02, em.size * 0.5, core, a * 0.5, true, 0.9, 0.6);
     });
 
+    // 6b) 高温火星：更短更快的拖尾颗粒，落在火球外围
+    eachParticle(c.sparks, t, (sp, st) => {
+      const a = (1 - st.age) * 0.9;
+      if (a <= 0.01) return;
+      const x = GX + st.x, y = GY + st.y;
+      s.line(x, y, x - sp.vx * 0.026, y - sp.vy * 0.026, 0.024,
+        mix(seam, core, 0.55), a * 0.9, true, 0.9, 0.5);
+      s.glow(x, y, sp.size * 2.1, core, a * 0.45, 1.6);
+    });
+
+    // 6c) 火山灰：爆发后从上方缓缓飘落、翻转
+    eachParticle(c.ash, t, (af, st) => {
+      const a = Math.sin(Math.PI * st.age) * 0.5;
+      if (a <= 0.01) return;
+      const x = GX + st.x, y = GY + st.y;
+      const hot = Math.max(0, 1 - st.age * 3.4);
+      const cc = mix(scale(rock, 0.55), mix(seam, core, 0.35), hot * 0.8);
+      const cs = Math.cos(st.rot), sn = Math.sin(st.rot);
+      s.over(x, y, cc, a);
+      s.over(x + cs * af.size, y + sn * af.size * 0.5, scale(cc, 0.72), a * 0.7);
+      if (hot > 0.1) s.add(x, y, seam, a * hot * 0.3);
+    });
+
     // 7) 喷口辉光与开场预热：保证第一帧就有微光
-    const vent = 0.12 * (1 - smoothstep(0.6, 0.92, t)) +
-      pulse(t, 0.1, 0.16, 0.18, 0.3) * 0.85;
+    const ventFlick = 0.85 + 0.15 * c.rngAt(frame * 17 + 5).next();
+    const vent = (0.12 * (1 - smoothstep(0.6, 0.92, t)) +
+      pulse(t, 0.1, 0.16, 0.18, 0.3) * 0.85) * ventFlick;
     if (vent > 0.01) {
       s.glow(GX, GY, 0.42, mix(col, core, 0.35), vent, 1.7);
       s.glow(GX, GY, 0.2, seam, vent * 0.5, 1.8);
+      // 喷口周围贴地的一圈熔光
+      s.ring(GX, GY, 0.2 + 0.05 * Math.sin(t * TAU), 0.02, seam, vent * 0.35, 0.9, true);
     }
     if (vent > 0.5) s.glint(GX, GY, 0.35, core, (vent - 0.5) * 0.9, t * 2, 0.1);
   },

@@ -47,6 +47,16 @@ export default defineEffect({
       spin: rg.range(-3, 3),
       size: rg.range(0.022, 0.045),
     }));
+    // 柔和的阵风团：跟着风刃一起掠过，给画面补一层看得见的气流体积
+    c.gusts = spawn(c.fork('gusts'), 14, (rg) => ({
+      phase: rg.range(0, 1), y: rg.range(-0.82, 0.82), len: rg.range(0.22, 0.5),
+      size: rg.range(0.07, 0.13), dir: rg.next() < 0.5 ? -1 : 1, slope: rg.range(-0.1, 0.1),
+    }));
+    // 被风带着跑的小砂砾
+    c.grit = spawn(c.fork('grit'), 28, (rg) => ({
+      phase: rg.range(0, 1), y: rg.range(-0.9, 0.9), size: rg.range(0.006, 0.012),
+      dir: rg.next() < 0.5 ? -1 : 1, slope: rg.range(-0.16, 0.16), tw: rg.range(0, TAU),
+    }));
   },
   render(c) {
     const { s, t, p, noise } = c;
@@ -57,9 +67,25 @@ export default defineEffect({
     // 极淡的流动气流，给画面一层"风"的底色
     s.eachIn(0, 0, 1.12, (x, y, px, py) => {
       const n = noise.pfbm2(x * 1.9 - t * 2 + 5, y * 2.6 + 3, 2, 2);
-      const v = Math.max(0, n - 0.6) * 0.2;
+      const n2 = noise.pfbm2(x * 3.4 + t * 2 + 1, y * 4.1 - 2, 4, 2);
+      const v = Math.max(0, n - 0.58) * 0.2 + Math.max(0, n2 - 0.62) * 0.1;
       if (v > 0.008) s.addPx(px, py, col[0], col[1], col[2], v);
     });
+
+    // 阵风团：沿风刃方向拉开的柔和光雾
+    for (const g of c.gusts) {
+      const ph = fract(t + g.phase);
+      const env = Math.sin(Math.PI * ph);
+      if (env <= 0.03) continue;
+      const cx = -1.32 + 2.64 * ph;
+      for (let k = 0; k < 3; k++) {
+        const q = k / 2;
+        const x = cx - g.dir * g.len * q;
+        const y = g.y - g.slope * g.len * q + 0.02 * Math.sin(ph * TAU + k * 2);
+        s.puff(x, y, g.size * (0.6 + 0.4 * q), mix(col, core, 0.15),
+          env * 0.032 * (1 - q * 0.55), 0.6, k * 3.1 + g.phase * 7, 0.6, true);
+      }
+    }
 
     // 细风速线
     for (const st of c.streaks) {
@@ -84,6 +110,22 @@ export default defineEffect({
       const sx = ca * lf.size, sy = sa * lf.size;
       s.line(x - sx, y - sy, x + sx, y + sy, lf.size * 0.7, deb, a, false, 0, 0.6);
       s.line(x - sy, y + sx, x + sy, y - sx, lf.size * 0.4, mix(deb, core, 0.35), a * 0.7, false, 0, 0.6);
+      if (lf.size > 0.036 && env > 0.35) {
+        const tw = 0.5 + 0.5 * Math.sin(t * TAU * 3 + lf.ang);
+        s.glint(x, y, lf.size * 1.4, mix(deb, core, 0.6), a * tw * 0.4, lf.ang, 0.14);
+      }
+    }
+
+    // 风里的小砂砾：细短线，快速掠过
+    for (const g of c.grit) {
+      const ph = fract(t + g.phase);
+      const env = Math.sin(Math.PI * ph);
+      if (env <= 0.03) continue;
+      const cx = -1.32 + 2.64 * ph;
+      const x = cx, y = g.y - g.slope * ph;
+      const tw = 0.55 + 0.45 * Math.sin(t * TAU * 4 + g.tw);
+      const a = env * 0.5 * tw;
+      s.line(x, y, x - g.dir * 0.06, y - g.slope * 0.06, g.size, mix(col, core, 0.4), a, true, 0.9, 0.7);
     }
 
     // 弯月风刃：12 段折线，两端收细、整体带弯曲
@@ -122,7 +164,11 @@ export default defineEffect({
       s.glint(tx, ty, b.w * 1.7, core, alpha * 0.32, b.dir * 0.6 + ph * TAU, 0.12);
     }
 
-    // 画面下缘被风扫起的薄尘
-    s.glow(0, 0.83, 0.7, scale(deb, 0.8), 0.08, 1.4);
+    // 画面下缘被风扫起的薄尘：几个低矮尘团 + 一层柔光
+    for (let k = 0; k < 5; k++) {
+      const x = -0.75 + k * 0.375 + 0.06 * Math.sin(t * TAU + k * 1.4);
+      s.puff(x, 0.8 + 0.02 * Math.sin(t * TAU * 2 + k), 0.14, scale(deb, 0.8), 0.035, 0.6, k * 4.7, 0.6, true);
+    }
+    s.glow(0, 0.83, 0.7, scale(deb, 0.8), 0.045, 1.4);
   },
 });

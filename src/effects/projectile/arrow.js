@@ -31,13 +31,24 @@ export default defineEffect({
     const tailY = tipY + 0.8; // 箭尾
     const life = 0.6; // 星屑寿命：占一个循环的比例
     const DT = 0.3 + p.trail * 0.55; // 星屑下飘距离
+    // 逐帧独立随机：闪烁抖动 / 箭尖迸出的火花
+    const fr = c.rngAt(c.frame * 41 + 9);
     // 星屑尾迹：从箭尾向下飘散，闪烁、变小、消散
     for (const d of c.dust) {
       const age = mod(t - d.delay, 1);
       if (age > life) continue;
       const k = age / life;
       const tw = 0.5 + 0.5 * Math.sin((t * d.k + d.ph) * TAU); // 整数次闪烁 → 无缝
-      s.glint(d.x * (0.3 + 0.7 * k), tailY + DT * age, d.size * (1 - 0.55 * k) * (0.55 + 0.45 * tw), k < 0.4 ? core : col, (1 - k) * (0.45 + 0.55 * tw), d.ph * 3);
+      const jf = 0.7 + 0.5 * fr.next();
+      s.glint(d.x * (0.3 + 0.7 * k), tailY + DT * age, d.size * (1 - 0.55 * k) * (0.55 + 0.45 * tw), k < 0.4 ? core : col, (1 - k) * (0.45 + 0.55 * tw) * jf, d.ph * 3);
+    }
+    // 箭尖附近逐帧迸出的小火花：围绕箭尖旋转并明灭
+    for (let i = 0; i < 4; i++) {
+      const a = fr.angle();
+      const rr = 0.12 + 0.16 * fr.next();
+      const sx = Math.cos(a) * rr, sy = tipY + 0.1 + Math.sin(a) * rr * 0.8;
+      const al = 0.25 + 0.45 * fr.next();
+      s.glint(sx, sy, 0.03 + 0.04 * fr.next(), i % 2 ? core : col, al, a);
     }
     // 箭头
     if (star) {
@@ -61,6 +72,7 @@ export default defineEffect({
         if (k > 0.35) s.addPx(px, py, core[0], core[1], core[2], Math.min(1, (k - 0.35) * 1.8));
       });
     }
-    s.glow(0, tipY + 0.1, 0.46, col, 0.45, 2);
+    s.glow(0, tipY + 0.1, 0.46, col, 0.4 + 0.14 * fr.next(), 2);
+    s.glow(0, tipY + 0.1, 0.22, core, 0.12 + 0.08 * fr.next(), 2.2); // 内层锐利光点
   },
 });

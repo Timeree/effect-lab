@@ -100,6 +100,33 @@ export default defineEffect({
       vx: rg.range(-0.12, 0.12), vy: rg.range(-0.65, -0.3), drag: 1.2,
       size: rg.range(0.012, 0.024),
     }));
+    // 每个殉爆点各自抛出的碎屑，补足"逐个炸开"的层次
+    c.siteDebris = [];
+    c.sites.forEach((st, i) => {
+      const rg = c.fork('sdeb' + i);
+      for (let j = 0; j < 6; j++) {
+        const a = rg.angle(), v = rg.range(0.5, 1.15);
+        c.siteDebris.push({
+          delay: st.delay + rg.range(0.01, 0.06), life: rg.range(0.28, 0.5),
+          x: st.x, y: st.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.08,
+          drag: rg.range(2, 3.2), g: rg.range(0.5, 0.9),
+          size: rg.range(0.016, 0.038), rot: rg.angle(), spin: rg.range(-9, 9), hot: rg.range(0.55, 1),
+        });
+      }
+    });
+    // 各殉爆点飘出的余烬
+    c.siteEmbers = [];
+    c.sites.forEach((st, i) => {
+      const rg = c.fork('semb' + i);
+      for (let j = 0; j < 3; j++) {
+        c.siteEmbers.push({
+          delay: st.delay + rg.range(0.08, 0.24), life: rg.range(0.18, 0.3),
+          x: st.x + rg.range(-0.04, 0.04), y: st.y + rg.range(-0.03, 0.03),
+          vx: rg.range(-0.1, 0.1), vy: rg.range(-0.5, -0.22), drag: 1.2,
+          size: rg.range(0.01, 0.02),
+        });
+      }
+    });
   },
   render(c) {
     const { s, t, p, noise, frame } = c;
@@ -195,9 +222,20 @@ export default defineEffect({
       }
     });
 
+    // 4b) 各殉爆点的碎屑：更小、更碎，带一点余温
+    eachParticle(c.siteDebris, t, (ch, st) => {
+      const fa = 1 - smoothstep(0.7, 1, st.age);
+      if (fa <= 0.01) return;
+      const hk = Math.max(0, 1 - st.age * 2.4) * ch.hot;
+      const cc = mix(scale(deb, 0.8), mix(col, core, Math.min(1, hk * 0.8)), Math.min(1, hk * 1.2));
+      const cs = Math.cos(st.rot), sn = Math.sin(st.rot);
+      s.over(st.x, st.y, cc, fa * 0.9);
+      s.over(st.x + cs * ch.size * 0.7, st.y + sn * ch.size * 0.7, scale(cc, 0.7), fa * 0.75);
+      if (hk > 0.12) s.add(st.x, st.y, col, hk * fa * 0.3);
+    });
+
     // 5) 火星
-    eachParticle(c.sparks, t, (sp, st) => {
-      const a = (1 - st.age) * 0.95;
+    eachParticle(c.sparks, t, (sp, st) => {      const a = (1 - st.age) * 0.95;
       if (a <= 0.01) return;
       s.line(st.x, st.y, st.x - sp.vx * 0.032, st.y - sp.vy * 0.032, 0.028,
         mix(col, core, 0.55), a, true, 0.9, 0.5);
@@ -237,6 +275,48 @@ export default defineEffect({
       const a = (1 - st.age) * 0.75;
       if (a <= 0.01) return;
       s.glow(st.x, st.y, em.size * 2.2, mix(col, core, 0.6), a * 0.65, 1.6);
+      s.line(st.x, st.y, st.x - em.vx * 0.02, st.y - em.vy * 0.02, em.size * 0.5,
+        core, a * 0.4, true, 0.9, 0.6);
     });
+    eachParticle(c.siteEmbers, t, (em, st) => {
+      const a = (1 - st.age) * 0.7;
+      if (a <= 0.01) return;
+      s.glow(st.x, st.y, em.size * 2.2, mix(col, core, 0.55), a * 0.6, 1.6);
+      s.line(st.x, st.y, st.x - em.vx * 0.018, st.y - em.vy * 0.018, em.size * 0.45,
+        core, a * 0.38, true, 0.9, 0.6);
+    });
+
+    // 8b) 每个殉爆点腾起的贴地尘团：与中心的大烟团形成大小对比
+    if (sm > 0.01) {
+      for (let i = 0; i < c.sites.length; i++) {
+        const st = c.sites[i];
+        const la = (t - st.delay) / 0.6;
+        if (!(la > 0.02 && la < 1)) continue;
+        const a = Math.sin(Math.PI * la) * 0.34 * sm;
+        if (a <= 0.01) continue;
+        const rr = st.size * (0.5 + 1.05 * ease.outCubic(clamp(la)));
+        for (let k = 0; k < 2; k++) {
+          const ang = i * 2.1 + k * Math.PI + la * 2.4;
+          const d = rr * (0.75 + 0.35 * k);
+          s.puff(st.x + Math.cos(ang) * d, st.y + Math.sin(ang) * d * 0.5 + 0.02,
+            rr * (0.7 + 0.2 * k), scale(smokeCol, 0.7 - k * 0.12), a * (0.7 - k * 0.25),
+            0.5, st.seed + k * 3.3, 0.35);
+        }
+      }
+    }
+
+    // 9) 殉爆点冷却后的焦痕：让连锁路径留在地面上
+    for (let i = 0; i < c.sites.length; i++) {
+      const st = c.sites[i];
+      const la = (t - st.delay) / 0.72;
+      if (!(la > 0.08 && la < 1)) continue;
+      const flick = 0.82 + 0.18 * c.rngAt(frame * 13 + i * 7 + 3).next();
+      const a = smoothstep(0.08, 0.4, la) * (1 - smoothstep(0.62, 1, la)) * 0.3 * flick;
+      if (a <= 0.008) continue;
+      s.disc(st.x, st.y, st.size * (0.38 + 0.16 * la), scale(deb, 0.42), a, 0.8, false);
+      s.ring(st.x, st.y, st.size * (0.42 + 0.2 * la), 0.012, scale(col, 0.5), a * 0.5, 0.8, true);
+      // 焦痕中心未熄的余火
+      if (flick > 0.93) s.glow(st.x, st.y, st.size * 0.55, mix(col, core, 0.4), a * 0.5, 1.8);
+    }
   },
 });

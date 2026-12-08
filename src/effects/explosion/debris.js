@@ -30,6 +30,11 @@ export default defineEffect({
       };
     });
     c.puffs = spawn(c.fork('smoke'), 7, (r) => ({ a: r.angle(), d: r.range(0.05, 0.45), w: r.range(0.22, 0.36), seed: r.next() * 9 }));
+    // 飘散的细尘与未燃尽余烬
+    c.dust = spawn(c.fork('dust'), 14, (r) => ({
+      a: r.angle(), d: r.range(0.08, 0.45), v: r.range(0.2, 0.65), delay: r.range(0.05, 0.35),
+      sz: r.range(0.014, 0.032), ph: r.range(0, 6), hot: r.next(),
+    }));
   },
   render(c) {
     const { s, t, p } = c;
@@ -38,6 +43,7 @@ export default defineEffect({
     const fade = 1 - smoothstep(0.6, 1, t);
     const flash = Math.max(0, 1 - t / 0.18);
     const R = p.radius;
+    const fr = c.rngAt(c.frame);
     if (p.smokeAmount > 0) {
       const sa = p.smokeAmount * smoothstep(0.08, 0.3, t) * fade * 0.75;
       for (const pf of c.puffs) {
@@ -55,6 +61,22 @@ export default defineEffect({
       s.emit((v, o) => { const k = Math.min(1, v); o[0] = col[0] + (core[0] - col[0]) * k; o[1] = col[1] + (core[1] - col[1]) * k; o[2] = col[2] + (core[2] - col[2]) * k; o[3] = Math.min(1, v * 1.6); });
     }
     if (flash > 0) s.glow(0, 0, R * 1.3, core, flash, 1.4);
+    // 延迟扩散的尘环
+    if (t > 0.14 && t < 0.85) {
+      const u = (t - 0.14) / 0.71, rr = R * (0.35 + 1.0 * ease.outCubic(u));
+      s.ring(0, 0, rr, 0.018, scale(smokeCol, 1.2), Math.pow(1 - u, 1.8) * 0.26 * fade, 0.8, false);
+    }
+    // 飘散的细尘与余烬碎光
+    for (const du of c.dust) {
+      const age = Math.max(0, (t - du.delay) / (1 - du.delay));
+      if (age <= 0 || age >= 1) continue;
+      const d = R * (du.d + du.v * ease.outQuad(age));
+      const x = Math.cos(du.a) * d, y = Math.sin(du.a) * d;
+      const a = smoothstep(0, 0.12, age) * (1 - age) * 0.55;
+      const hot = Math.max(0, 1 - age * 2.6) * du.hot;
+      const cc = mix(smokeCol, mix(col, core, hot * 0.6), Math.min(1, hot * 1.2));
+      s.rect(x, y, du.sz, du.sz * 0.85, cc, a * (0.6 + 0.4 * Math.sin(age * 16 + du.ph)));
+    }
     // 碎片：3×3 采样点拼出旋转的小方块
     eachParticle(c.chunks, t, (ch, st) => {
       const a = 1 - smoothstep(0.72, 1, st.age);

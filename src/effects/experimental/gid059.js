@@ -1,4 +1,4 @@
-import { defineEffect, TAU, clamp, smoothstep, mix, scale } from '../../core/index.js';
+import { defineEffect, TAU, clamp, smoothstep, spawn, eachParticle, mix, scale } from '../../core/index.js';
 
 // GID-059 荆棘藤蔓：多根带刺藤蔓从泥土中钻出、卷曲生长，展开叶片
 export default defineEffect({
@@ -54,8 +54,7 @@ export default defineEffect({
     };
 
     c.vines = [];
-    for (let i = 0; i < n; i++) {
-      const phase = r.range(0, TAU);
+    for (let i = 0; i < n; i++) {      const phase = r.range(0, TAU);
       const originX = (n === 1 ? 0 : -0.66 + (1.32 * i) / (n - 1)) + r.range(-0.06, 0.06);
       const total = (1.0 + 0.95 * R) * r.range(0.9, 1.05);
       const amp = r.range(0.08, 0.2);
@@ -92,6 +91,33 @@ export default defineEffect({
       decorate(shoot, 2, 2, foliage * 0.9);
       c.vines.push(shoot);
     }
+    // 地表草丛：打散平直的地平线
+    c.grass = [];
+    const rg = c.fork('grass');
+    for (let i = 0; i < 40; i++) {
+      c.grass.push({
+        x: rg.range(-0.97, 0.97), h: rg.range(0.04, 0.13), lean: rg.range(-0.3, 0.3),
+        phase: rg.range(0, TAU), w: rg.range(0.008, 0.016),
+      });
+    }
+    // 藤蔓钻出时翻起的土块
+    c.crumbs = [];
+    const rc = c.fork('crumbs');
+    const mains = c.vines.filter((v) => v.threshold === 0);
+    for (let i = 0; i < 22; i++) {
+      const b = mains[rc.int(0, mains.length - 1)].pts[0];
+      c.crumbs.push({
+        delay: rc.range(0.02, 0.2), life: rc.range(0.18, 0.34),
+        x: b[0] + rc.range(-0.05, 0.05), y: 0.88,
+        vx: rc.range(-0.45, 0.45), vy: rc.range(-0.85, -0.25),
+        drag: 1.4, g: 1.6, size: rc.range(0.008, 0.021), spin: rc.range(-6, 6), rot: rc.angle(),
+      });
+    }
+    // 空气中的花粉/尘点
+    c.pollen = spawn(c.fork('pollen'), 20, (rp) => ({
+      x: rp.range(-0.9, 0.9), y: rp.range(-0.5, 0.75), wob: rp.range(0, TAU),
+      size: rp.range(0.007, 0.016), speed: rp.int(1, 2), rise: rp.range(0.05, 0.16),
+    }));
   },
   render(c) {
     const { s, t, p, noise } = c;
@@ -110,7 +136,25 @@ export default defineEffect({
       s.overPx(px, py, cc[0], cc[1], cc[2], 0.92);
     });
 
+    // 地表草丛：细小的深绿草叶随呼吸轻摆
+    const grassCol = mix(scale(stem, 0.55), leaf, 0.12);
+    for (const g of c.grass) {
+      const sway = 0.02 * Math.sin(t * TAU + g.phase) + g.lean * 0.02;
+      const by = 0.9 + 0.02 * noise.fbm2(g.x * 3 + 2, 0.5, 2) + 0.008 * Math.sin(g.x * 13);
+      s.line(g.x, by + 0.01, g.x + g.lean * g.h + sway, by - g.h,
+        g.w, grassCol, 0.5, false, 0, 0.6);
+    }
+
     if (growth <= 0.002) return;
+
+    // 出土的土块：先往外崩，再落回地面
+    eachParticle(c.crumbs, t, (cr, st) => {
+      const a = Math.sin(Math.PI * st.age) * 0.7;
+      if (a <= 0.01) return;
+      const cs = Math.cos(st.rot), sn = Math.sin(st.rot);
+      s.over(st.x, st.y, scale(soil, 0.7), a);
+      s.over(st.x + cs * cr.size, st.y + sn * cr.size * 0.6, scale(soil, 0.45), a * 0.8);
+    });
 
     // 先画藤蔓主体
     for (const st of c.vines) {
@@ -172,7 +216,24 @@ export default defineEffect({
           s.overPx(px, py, cc[0], cc[1], cc[2], a);
         });
         s.line(x, lf.y, ex, ey, 0.008, mix(leaf, thorn, 0.35), a * 0.55, false, 0, 0.6);
+        // 叶尖的露珠/高光
+        if (lf.size > 0.068 && Math.round(lf.phase * 10) % 3 === 0) {
+          const gl = 0.55 + 0.45 * Math.sin(t * TAU * 2 + lf.phase);
+          s.add(ex, ey, mix(leaf, thorn, 0.5), a * gl * 0.7);
+          s.glow(ex, ey, lf.size * 0.5, mix(leaf, [1, 1, 1], 0.4), a * gl * 0.4, 1.8);
+        }
       }
+    }
+
+    // 花粉与尘点：缓缓上浮、打着旋
+    for (const pn of c.pollen) {
+      const yy = pn.y - pn.rise * (0.5 + 0.5 * Math.sin(t * TAU * pn.speed + pn.wob));
+      const xx = pn.x + 0.03 * Math.sin(t * TAU * 2 + pn.wob * 1.3);
+      const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * TAU * 3 + pn.wob));
+      const a = tw * 0.4 * (0.4 + 0.6 * growth);
+      if (a <= 0.01) continue;
+      s.glow(xx, yy, pn.size * 2.2, mix(leaf, thorn, 0.5), a * 0.7, 1.7);
+      if (tw > 0.8) s.add(xx, yy, mix(thorn, [1, 1, 1], 0.4), a * 0.6);
     }
 
     // 根部湿土的一点点高光

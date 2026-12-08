@@ -1,4 +1,4 @@
-import { defineEffect, TAU, clamp, fract, smoothstep } from '../../core/index.js';
+import { defineEffect, TAU, clamp, fract, smoothstep, spawn } from '../../core/index.js';
 
 // GID-067 AOE 预警：旋转危险边界 + 向内收拢的旋纹波 + 逼近的收缩环
 export default defineEffect({
@@ -18,6 +18,13 @@ export default defineEffect({
     { key: 'rings', label: '波纹数', type: 'int', min: 1, max: 4, step: 1 },
   ],
   post: { levels: 8, dither: 0.5, bloom: 0.3 },
+  init(c) {
+    // 向圆心收拢的危险尘屑
+    c.embers = spawn(c.fork('embers'), 10, (r) => ({
+      a: r.angle(), ph: r.next(), size: r.range(0.012, 0.03),
+      spin: r.pick([1, -1]), tw: r.next(),
+    }));
+  },
   render(c) {
     const { s, t, p } = c;
     const col = c.color('color'), core = c.color('core');
@@ -69,6 +76,31 @@ export default defineEffect({
       const r0 = R * 1.02, r1 = R * 1.09;
       s.line(Math.cos(a) * r0, Math.sin(a) * r0, Math.cos(a) * r1, Math.sin(a) * r1,
         0.025, col, 0.4 + 0.2 * beat, true, 0.5, 0.7);
+    }
+    // 旋转的扫描亮弧：提示危险区正在锁定
+    const sweep = t * TAU - Math.PI * 0.5;
+    s.arc(0, 0, R * 0.9, 0.045, sweep - 0.55, sweep, col, 0.22 + 0.12 * beat, 0.9, true);
+    s.arc(0, 0, R * 0.58, 0.02, -sweep - 0.4, -sweep, core, 0.14 + 0.1 * beat, 0.9, true);
+    // 圆心准星
+    s.ring(0, 0, R * 0.12, 0.012, core, 0.18 + 0.18 * beat, 0.85, true);
+    for (let i = 0; i < 4; i++) {
+      const a = t * TAU + i * (TAU / 4);
+      const r0 = R * 0.16, r1 = R * 0.24;
+      s.line(Math.cos(a) * r0, Math.sin(a) * r0, Math.cos(a) * r1, Math.sin(a) * r1,
+        0.016, core, 0.18 + 0.16 * beat, true, 0.4);
+    }
+    // 向心汇聚的尘屑：两端淡入淡出，补充危险区的吸入感
+    for (const e of c.embers) {
+      const u = fract(t * 2 + e.ph);
+      const fade = Math.sin(u * Math.PI);
+      if (fade <= 0.02) continue;
+      const a = e.a + e.spin * t * TAU;
+      const rr = R * (1.0 - 0.8 * u);
+      const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      const r2 = rr + 0.055;
+      const tw = 0.55 + 0.45 * Math.sin((u * 3 + e.tw) * TAU);
+      s.line(Math.cos(a) * r2, Math.sin(a) * r2, x, y, e.size * 0.7, col, fade * 0.35, true, 0.85);
+      s.add(x, y, core, fade * tw * 0.6);
     }
   },
 });

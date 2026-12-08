@@ -24,6 +24,11 @@ export default defineEffect({
       ph: r.next(), x: r.range(-0.85, 0.85), amp: r.range(0.02, 0.07),
       size: r.range(0.03, 0.06), tw: r.next(),
     }));
+    // 绕光柱螺旋上升的能量丝屑
+    c.embers = spawn(c.fork('embers'), 14, (r) => ({
+      ph: r.next(), turn: r.pick([1, -1]), a0: r.angle(),
+      rr: r.range(0.9, 1.7), size: r.range(0.012, 0.03), tw: r.next(),
+    }));
   },
   render(c) {
     const { s, t, p, noise } = c;
@@ -89,6 +94,32 @@ export default defineEffect({
       s.glow(x, y, sp.size * 2.2, col, a * 0.45, 1.7);
       if (sp.tw > 0.35) s.glint(x, y, sp.size * 1.3, core, a * 0.7, sp.tw * TAU, 0.16);
       else s.add(x, y, core, a * 0.85);
+    }
+    // 绕柱螺旋上升的能量丝屑：相邻采样点连成短拖尾
+    for (const e of c.embers) {
+      const u = fract(t + e.ph);
+      const fade = Math.sin(u * Math.PI);
+      if (fade <= 0.02) continue;
+      const a = e.a0 + e.turn * u * TAU;
+      const rr = W * e.rr * (1 - 0.18 * u);
+      const x = Math.cos(a) * rr;
+      const y = base - 0.06 - u * H * 0.9;
+      const aa = a - e.turn * 0.36;
+      const x0 = Math.cos(aa) * rr * 1.02;
+      const y0 = base - 0.06 - (u - 0.045) * H * 0.9;
+      const tw = 0.5 + 0.5 * Math.sin((u * 3 + e.tw) * TAU);
+      s.line(x0, y0, x, y, e.size * 0.8, mix(col, core, 0.35), fade * tw * 0.5, true, 0.85);
+      s.add(x, y, core, fade * tw * 0.6);
+    }
+    // 地面爆开的短射线，随节拍一明一灭
+    const burst = Math.pow(0.5 + 0.5 * Math.sin(t * TAU * 2), 3);
+    for (let i = 0; i < 6; i++) {
+      const a = t * TAU + i * (TAU / 6);
+      const r0 = Rg * 0.72, r1 = Rg * (0.92 + 0.24 * burst);
+      const x0 = Math.cos(a) * r0, y0 = base + Math.sin(a) * r0 * 0.34;
+      const x1 = Math.cos(a) * r1, y1 = base + Math.sin(a) * r1 * 0.34;
+      s.line(x0, y0, x1, y1, 0.014, col, 0.08 + 0.32 * burst, true, 0.65);
+      if (burst > 0.35) s.add(x1, y1, core, burst * 0.35);
     }
   },
 });

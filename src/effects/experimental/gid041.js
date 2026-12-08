@@ -67,9 +67,23 @@ export default defineEffect({
       vx: rg.range(-0.12, 0.12), vy: rg.range(-0.6, -0.25), drag: 1.2,
       size: rg.range(0.012, 0.025),
     }));
+    // 后期飘落的余烬灰片：先带一点暗红余温，再冷成灰
+    c.ash = spawn(c.fork('ash'), 14, (rg) => ({
+      delay: rg.range(0.32, 0.6), life: rg.range(0.3, 0.48),
+      x: rg.range(-0.3, 0.3), y: rg.range(-0.16, 0.08),
+      vx: rg.range(-0.16, 0.16), vy: rg.range(-0.1, 0.16), drag: 0.8, g: 0.55,
+      size: rg.range(0.012, 0.026), spin: rg.range(-3, 3), rot: rg.angle(),
+    }));
+    // 爆心周围缓缓落定的细小尘土，让爆炸结束时不至于一下子空掉
+    c.grit = spawn(c.fork('grit'), 20, (rg) => ({
+      delay: rg.range(0.3, 0.66), life: rg.range(0.26, 0.42),
+      x: rg.range(-0.34, 0.34), y: rg.range(-0.28, -0.02),
+      vx: rg.range(-0.06, 0.06), vy: rg.range(0.06, 0.22), drag: 0.9, g: 0.18,
+      size: rg.range(0.008, 0.018),
+    }));
   },
   render(c) {
-    const { s, t, p, noise } = c;
+    const { s, t, p, noise, frame } = c;
     const col = c.color('color'), core = c.color('core'), deb = c.color('debris');
     const smokeCol = c.color('smoke'), shockCol = c.color('shock');
     const R = clamp(p.radius, 0.15, 0.9);
@@ -79,6 +93,18 @@ export default defineEffect({
 
     // 1) 残烟：最早出现、画在最底层，慢慢上升膨胀
     const sm = clamp(p.smokeAmount, 0, 1);
+
+    // 0) 地面焦痕：爆心下方逐渐烙出的暗斑，给爆炸一个落点
+    const scorch = smoothstep(0.1, 0.62, t) * (0.45 + 0.55 * sm);
+    if (scorch > 0.01) {
+      s.eachIn(0.18, 0.42, 0.56, (x, y, px, py) => {
+        const dd = Math.hypot((x - 0.12) / 0.5, (y - 0.46) / 0.2);
+        const n = noise.fbm2(x * 4.5 + 7, y * 6 - 3, 2);
+        const a = scorch * Math.pow(Math.max(0, 1 - dd), 1.4) * (0.35 + 0.9 * n) * 0.5;
+        if (a > 0.008) s.overPx(px, py, deb[0] * 0.42, deb[1] * 0.38, deb[2] * 0.34, a);
+      });
+    }
+
     if (sm > 0) {
       for (const pf of c.smokePuffs) {
         const la = clamp((t - pf.delay) / 0.58);
@@ -137,6 +163,17 @@ export default defineEffect({
       }
     }
 
+    // 3b) 冲击波后方的低速尘环：用覆盖混合，给爆炸一个贴地的落尘层
+    const dustR = (t - 0.12) / 0.72;
+    if (sm > 0 && dustR > 0 && dustR < 1) {
+      const rr = (R * 1.05 + 0.24) * (0.18 + 0.82 * ease.outCubic(clamp(dustR)));
+      const a = (1 - smoothstep(0.22, 1, dustR)) * 0.2 * sm;
+      if (a > 0.008 && rr > 0.02) {
+        s.ring(0, 0, rr, 0.11 * (1 - 0.42 * dustR), scale(smokeCol, 0.82), a * 0.6, 1, false);
+        s.ring(0, 0, rr * 0.9, 0.05 * (1 - 0.42 * dustR), smokeCol, a * 0.45, 1, false);
+      }
+    }
+
     // 4) 破片：带自转的碎块 + 炽热拖尾，边飞边冷却
     eachParticle(c.chunks, t, (ch, st) => {
       const fa = 1 - smoothstep(0.76, 1, st.age);
@@ -154,6 +191,12 @@ export default defineEffect({
           const lx = u * q, ly = v * q;
           s.over(st.x + lx * cs - ly * sn, st.y + lx * sn + ly * cs, cc, fa);
         }
+      }
+      // 冷却中的碎块在身后拖出细尘，避免破片像凭空悬浮
+      if (st.age > 0.32 && sm > 0) {
+        const da = (1 - st.age) * 0.16 * sm;
+        s.puff(st.x - ch.vx * tail, st.y - ch.vy * tail, ch.size * 1.5,
+          scale(smokeCol, 0.7), da, 0.5, ch.hot * 20, 0.4);
       }
     });
 
@@ -176,14 +219,35 @@ export default defineEffect({
         core, a * 0.5, true, 0.9, 0.6);
     });
 
+    // 6b) 灰烬碎片：边飘落边翻转，仍有暗红余温
+    eachParticle(c.ash, t, (af, st) => {
+      const a = Math.sin(Math.PI * st.age) * 0.6;
+      if (a <= 0.01) return;
+      const hot = Math.max(0, 1 - st.age * 3.2);
+      const cc = mix(scale(deb, 0.5), mix(col, core, 0.4), Math.min(1, hot * 0.9));
+      const q = af.size * (0.55 + 0.65 * Math.sin(Math.PI * st.age));
+      const cs = Math.cos(st.rot), sn = Math.sin(st.rot);
+      s.over(st.x, st.y, cc, a);
+      s.over(st.x + cs * q, st.y + sn * q * 0.5, scale(cc, 0.72), a * 0.8);
+      if (hot > 0.08) s.add(st.x, st.y, col, hot * a * 0.3);
+    });
+
+    // 6c) 落定的细尘：淡淡的暗色颗粒缓缓下沉
+    eachParticle(c.grit, t, (gp, st) => {
+      const a = Math.sin(Math.PI * st.age) * 0.32 * (0.4 + 0.6 * sm);
+      if (a <= 0.01) return;
+      s.over(st.x, st.y, scale(deb, 0.62), a);
+    });
+
     // 7) 白闪与亮芯：压在最前面，保证开场那一下够亮
+    const flick = 0.9 + 0.1 * c.rngAt(frame * 13 + 2).next();
     const fl = 1 - smoothstep(0, 0.14, t);
     if (fl > 0.01) {
-      s.glow(0, 0, F * 1.7, core, fl * 0.8, 1.6);
+      s.glow(0, 0, F * 1.7, core, fl * 0.8 * flick, 1.6);
       s.glow(0, 0, F * 0.72, core, fl * 1.0, 2);
-      s.glint(0, 0, F * 1.25, core, fl * 0.9, t * 2, 0.09);
+      s.glint(0, 0, F * 1.25, core, fl * 0.9 * flick, t * 2, 0.09);
     }
-    const cg = (1 - smoothstep(0.04, 0.42, t)) * 0.5;
+    const cg = (1 - smoothstep(0.04, 0.42, t)) * 0.5 * flick;
     if (cg > 0.01) s.glow(0, 0, F * 0.5, mix(col, core, 0.65), cg, 1.8);
   },
 });

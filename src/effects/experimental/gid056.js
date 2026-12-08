@@ -27,6 +27,17 @@ export default defineEffect({
       wob: rg.range(0, TAU),
       speed: rg.int(2, 4),
     }));
+    // 贴着风壁旋转的尘团：让漏斗表面有厚薄起伏
+    c.dustLobes = spawn(c.fork('lobes'), 10, (rg) => ({
+      a0: rg.angle(), h: rg.range(0.08, 0.95), orbit: rg.range(0.5, 1.0),
+      size: rg.range(0.09, 0.2), speed: rg.int(1, 2), phase: rg.range(0, TAU),
+      seed: rg.range(0, 30), drift: rg.range(-0.03, 0.03),
+    }));
+    // 被卷起的小砂粒：细小、暗色，增加风柱的颗粒感
+    c.grit = spawn(c.fork('grit'), 30, (rg) => ({
+      a0: rg.angle(), h: rg.range(0, 1), orbit: rg.range(0.35, 1.05),
+      speed: rg.int(2, 4), size: rg.range(0.007, 0.016), phase: rg.range(0, TAU),
+    }));
   },
   render(c) {
     const { s, t, p, noise } = c;
@@ -59,19 +70,48 @@ export default defineEffect({
       s.overPx(px, py, cc[0], cc[1], cc[2], alpha);
     });
 
+    // 贴着风壁旋转的尘团：高低错落，读出漏斗的旋转方向
+    for (const l of c.dustLobes) {
+      const h = l.h;
+      const R = R0 * (0.11 + 0.89 * Math.pow(Math.max(0, 1 - h), 0.72));
+      const xc = 0.05 * Math.sin(t * TAU + h * 2.6) * (1 - h * 0.55) + 0.012 * Math.sin(h * 7 - t * TAU * 2);
+      const ang = l.a0 + t * TAU * l.speed;
+      const x = xc + Math.cos(ang) * R * l.orbit * 0.95 + l.drift * Math.sin(t * TAU + l.phase);
+      const y = topY + (botY - topY) * h + 0.02 * Math.sin(t * TAU + l.phase);
+      const a = 0.06 + 0.045 * (0.5 + 0.5 * Math.sin(t * TAU * 2 + l.phase));
+      s.puff(x, y, l.size * (0.6 + 0.8 * (1 - h)), mix(col, core, 0.28), a, 0.55, l.seed, 0.6, true);
+    }
+
+    // 卷在风里的砂粒
+    for (const g of c.grit) {
+      const h = g.h;
+      const R = R0 * (0.11 + 0.89 * Math.pow(Math.max(0, 1 - h), 0.72));
+      const xc = 0.05 * Math.sin(t * TAU + h * 2.6) * (1 - h * 0.55) + 0.012 * Math.sin(h * 7 - t * TAU * 2);
+      const ang = g.a0 + t * TAU * g.speed;
+      const x = xc + Math.cos(ang) * R * g.orbit;
+      const y = topY + (botY - topY) * h;
+      const tw = 0.5 + 0.5 * Math.sin(t * TAU * 3 + g.phase);
+      s.add(x, y, mix(deb, core, 0.35), 0.22 + 0.3 * tw);
+    }
+
     // 地面扬尘：压在风柱前，形成漏斗落地的接地点
-    for (let k = 0; k < 7; k++) {
+    const groundR = 0.28 + 0.03 * Math.sin(t * TAU);
+    s.ring(0, botY + 0.02, groundR, 0.05, mix(col, deb, 0.55), 0.18, 1, false);
+    {
+      for (let k = 0; k < 7; k++) {
       const ang = t * TAU + (k / 7) * TAU;
       const rr = 0.2 + 0.12 * Math.sin(ang * 2 + k);
       const x = Math.cos(ang) * rr, y = botY + 0.01 + 0.035 * Math.sin(ang * 2);
       const sz = 0.14 + 0.04 * Math.sin(ang * 3 + k);
       s.puff(x, y, sz, mix(col, deb, 0.55), 0.2, 0.6, k * 3.1, 0.5);
+      }
     }
 
     // 顶部松散尘云，打散漏斗上缘的硬边
-    for (let k = 0; k < 4; k++) {
-      const x = (k - 1.5) * R0 * 0.3 + 0.03 * Math.sin(t * TAU + k * 1.7);
-      s.puff(x, topY + 0.05 + 0.015 * Math.sin(t * TAU * 2 + k), R0 * 0.4, mix(col, core, 0.2), 0.13, 0.65, k * 5.3, 0.6);
+    for (let k = 0; k < 6; k++) {
+      const x = (k - 2.5) * R0 * 0.26 + 0.03 * Math.sin(t * TAU + k * 1.7);
+      const yy = topY - (k % 2 ? -0.015 : 0.06) + 0.015 * Math.sin(t * TAU * 2 + k);
+      s.puff(x, yy, R0 * (0.34 + 0.06 * (k % 3)), mix(col, core, 0.22), 0.1, 0.65, k * 5.3, 0.6);
     }
 
     // 沿风壁翻卷的碎屑

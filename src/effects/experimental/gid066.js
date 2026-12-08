@@ -64,6 +64,33 @@ export default defineEffect({
     });
     // 呼吸辉光：贴地的一层柔和光晕
     s.glow(0, oy, R * 0.9, col, 0.06 + 0.09 * breath, 1.9);
+    // 从圈心缓慢扩散的地面涟漪
+    for (let i = 0; i < 2; i++) {
+      const u = fract(t + i * 0.5);
+      const rr = R * (0.22 + 0.82 * u);
+      const aa = Math.sin(u * Math.PI) * (0.14 + 0.1 * breath);
+      if (aa <= 0.01) continue;
+      let ox = 0, oy0 = 0;
+      for (let k = 0; k <= 32; k++) {
+        const a = (k / 32) * TAU;
+        const x = Math.cos(a) * rr, y = oy + Math.sin(a) * rr * 0.38;
+        if (k > 0) s.line(ox, oy0, x, y, 0.014, col, aa, true, 0);
+        ox = x; oy0 = y;
+      }
+    }
+    // 沿圈游走的高亮刻点 + 四向刻度，让选中圈更"活"
+    const ha = -t * TAU;
+    const hx = Math.cos(ha) * R, hy = oy + Math.sin(ha) * ry;
+    s.glow(hx, hy, 0.045, col, 0.4 * (0.5 + 0.5 * breath), 1.8);
+    s.glint(hx, hy, 0.055, core, (0.5 + 0.3 * breath), ha * 0.5, 0.16);
+    for (let i = 0; i < 4; i++) {
+      const a = t * TAU + i * (TAU / 4);
+      const c0 = Math.cos(a), s0 = Math.sin(a);
+      const x0 = c0 * R, y0 = oy + s0 * ry;
+      const x1 = c0 * R * 1.1, y1 = oy + s0 * ry * 1.12;
+      s.line(x0, y0, x1, y1, 0.022, core, 0.35 + 0.3 * breath, true, 0.4);
+      s.glow(x1, y1, 0.025, col, 0.25 * (0.5 + 0.5 * breath), 1.8);
+    }
     // 选中星屑：沿圈浮起并闪烁
     for (const sp of c.sparkles) {
       const u = fract(t + sp.ph);

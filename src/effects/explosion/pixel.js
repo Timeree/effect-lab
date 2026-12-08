@@ -1,4 +1,4 @@
-import { defineEffect, clamp, ease, smoothstep, ramp, mix, scale, hash2 } from '../../core/index.js';
+import { defineEffect, TAU, clamp, ease, smoothstep, ramp, mix, scale, hash2, hash1 } from '../../core/index.js';
 
 // 像素方块爆炸：整个爆炸由平涂的方形格子组成，格子按热度着色并向外迸散
 export default defineEffect({
@@ -26,6 +26,7 @@ export default defineEffect({
     const R = p.radius * (0.25 + 0.75 * out);
     const fire = ramp([[0, scale(col, 0.3), 0], [0.2, scale(col, 0.65), 0.9], [0.45, col, 1], [0.75, mix(col, core, 0.6), 1], [1, core, 1]]);
     const seed = c.rng.seed, scatter = p.style === 'scatter';
+    const fr = hash1(c.frame, seed); // 逐帧抖动
     const c4 = [0, 0, 0, 0];
     for (let gy = 0; gy < n; gy++) {
       for (let gx = 0; gx < n; gx++) {
@@ -43,12 +44,28 @@ export default defineEffect({
         // 热度：离中心越近越热，随时间冷却；随机扰动让边缘参差
         const base = 1 - d / R;
         if (base < -0.3) continue;
-        let heat = base * (1.15 - t) + (r2 - 0.5) * 0.45;
+        let heat = base * (1.15 - t) + (r2 - 0.5) * 0.45 + (fr - 0.5) * 0.16;
         if (!scatter) heat -= smoothstep(0.35, 1, t) * Math.max(0, base + 0.2) * 0.9;
         if (heat <= 0.03) continue;
         fire(clamp(heat * 1.15), c4);
         s.rect(x, y, size, size, c4, c4[3] * fade);
       }
+    }
+    // 迸散的方块余烬：爆炸后期从中心飘出、逐块冷却熄灭
+    const ne = 16;
+    for (let i = 0; i < ne; i++) {
+      const ea = hash2(i, 11, seed) * TAU;
+      const sp = 0.35 + hash2(i, 12, seed) * 0.85;
+      const delay = 0.18 + hash2(i, 13, seed) * 0.45;
+      const age = clamp((t - delay) / (1 - delay));
+      if (age <= 0 || age >= 1) continue;
+      const d2 = R * sp * ease.outQuad(age) * 1.25;
+      const x = Math.cos(ea) * d2, y = Math.sin(ea) * d2;
+      const sz = cs * (0.4 + 0.5 * hash2(i, 14, seed)) * (1 - 0.45 * age);
+      const hv = (1 - age) * (0.45 + 0.55 * hash2(i, 15, seed));
+      const tw = 0.5 + 0.5 * Math.sin(age * 13 + i * 2.1);
+      fire(clamp(hv), c4);
+      s.rect(x, y, sz, sz, c4, c4[3] * fade * tw * 0.9);
     }
   },
 });

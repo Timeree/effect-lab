@@ -36,12 +36,25 @@ export default defineEffect({
       const len = 0.5 + 0.5 * hash2(i, 12, seed);
       s.line(headX - 0.25 - len, y, headX - 0.12, y, 0.012, col, env * 0.16, true, 0.95);
     }
+    // 被速度撕开的细碎火花与更远的速度拖丝
+    for (let i = 0; i < 11; i++) {
+      const h1 = hash2(i, 31, seed), h2 = hash2(i, 32, seed);
+      const y = headY + (h1 - 0.5) * 0.9;
+      const lag = 0.18 + h2 * 1.5;
+      const x = headX - lag;
+      const len = 0.1 + h1 * 0.32;
+      s.line(x - len, y, x, y, 0.009, col, env * (0.1 + 0.16 * h2), true, 0.9);
+      if (h2 > 0.58) {
+        const tw = 0.5 + 0.5 * Math.sin((u * 3 + h1) * TAU);
+        s.glint(x, y, 0.018 + 0.02 * h1, core, env * tw * 0.5, 0);
+      }
+    }
     // 残影：先画最旧的，再画本体，确保本体最亮
     for (let i = N - 1; i >= 0; i--) {
       const k = i / (N - 1 || 1);
       const x = headX - i * gap;
       const uy = Math.max(0, Math.min(1, u - i * 0.012));
-      const y = 0.06 + 0.16 * Math.sin(uy * TAU);
+      const y = 0.06 + 0.16 * Math.sin(uy * TAU) + (i ? (hash2(i, 51, seed) - 0.5) * 0.045 : 0);
       const alpha = env * Math.pow(1 - k * 0.88, 1.35) * (i === 0 ? 1 : 0.58);
       if (alpha < 0.015) continue;
       const tint = mix(col, core, i === 0 ? 0.55 : 0.12 + 0.12 * (1 - k));
