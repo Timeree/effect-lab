@@ -3,15 +3,14 @@ import { defineEffect, TAU, polar, clamp, mix, hueShift, spawn } from '../../cor
 // 魔法阵：外层双环 + 符文环 + 内接多边形（沿用原版画法）
 const SYM = { hexagram: 6, triangle: 3, square: 4, pentagram: 5 };
 
-// GID-007 星辉法阵 —— 「魔法阵」(magic.circle) 的炫酷增强版：
-// 保留双环 + 符文环 + 内接多边形 + 绕行光点的结构,叠加反向旋转的
-// 虚线弧环、向内汇聚的螺旋光点、中心印记与虹彩副色环
-// 再增强：环缘湍流撕裂、符文逐帧错位闪变、萤火/火星粒子层。
+// 魔法阵：双环 + 符文环 + 内接多边形 + 绕行光点，叠加反向旋转的
+// 虚线弧环、向内汇聚的螺旋光点、中心印记与虹彩副色环，
+// 环缘湍流撕裂、符文逐帧错位闪变、萤火/火星粒子层。
 export default defineEffect({
-  id: 'magic.starcircle',
-  name: '星辉法阵',
+  id: 'magic.circle',
+  name: '魔法阵',
   category: 'magic',
-  desc: '增强版魔法阵：反向虚线弧环、向内汇聚的螺旋光点、中心印记与虹彩副色',
+  desc: '反向虚线弧环、向内汇聚的螺旋光点、中心印记与虹彩副色',
   loop: true,
   fps: 12,
   frames: 16,

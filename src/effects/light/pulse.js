@@ -1,16 +1,15 @@
 import { defineEffect, TAU, spawn, clamp, mod, mix } from '../../core/index.js';
 
-// GID-001 星核脉冲 —— 「脉冲光晕」(light.pulse) 的炫酷增强版：
-// 保留呼吸光球与旋转光芒，叠加反向副色光芒、域扭曲、每帧随机爆闪的芒刺、
+// 脉冲光晕：呼吸光球 + 旋转光芒，叠加反向副色光芒、域扭曲、每帧随机爆闪的芒刺、
 // 脉动冲击环、绕行/喷溅星屑与多层辉光核心。整周期旋转 + 整数噪声位移 → 循环无缝。
 
 const tP = 2;
 
 export default defineEffect({
-  id: 'light.starpulse',
-  name: '星核脉冲',
+  id: 'light.pulse',
+  name: '脉冲光晕',
   category: 'light',
-  desc: '增强版脉冲光晕：被湍流扭曲的双层反向光芒、逐帧爆闪芒刺、脉动冲击环与绕行星屑',
+  desc: '被湍流扭曲的双层反向光芒、逐帧爆闪芒刺、脉动冲击环与绕行星屑',
   loop: true,
   fps: 16,
   frames: 16,

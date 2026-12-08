@@ -1,13 +1,12 @@
 import { defineEffect, TAU, ease, smoothstep, spawn, eachParticle, ramp, mix, scale, hueShift } from '../../core/index.js';
 
-// GID-004 烈焰星爆 —— 「火焰爆炸」(explosion.fire) 的炫酷增强版：
-// 保留"噪声团块膨胀减速 + 白闪 + 冷却成烟"的经典火球轮廓,
+// 火焰爆炸：噪声团块膨胀减速 + 白闪 + 冷却成烟的经典火球轮廓，
 // 升级为多段色带、延迟二次爆燃、冲击波环、带星芒闪烁的火星与余烬
 export default defineEffect({
-  id: 'explosion.starblast',
-  name: '烈焰星爆',
+  id: 'explosion.fire',
+  name: '火焰爆炸',
   category: 'explosion',
-  desc: '增强版火焰爆炸：多段色带火球、延迟二次爆燃、冲击波环与闪烁火星余烬',
+  desc: '多段色带火球、延迟二次爆燃、冲击波环与闪烁火星余烬',
   frames: 16,
   fps: 14,
   params: { color: '#ff8a2a', core: '#fff4c2', smoke: '#4d3f38', style: 'classic', radius: 0.6, smokeAmount: 0.7, sparks: 14, rough: 0.5, shock: 0.6 },

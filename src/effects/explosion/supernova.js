@@ -1,6 +1,6 @@
 import { defineEffect, TAU, clamp, smoothstep, pulse, ease, mix, scale, ramp, spawn, eachParticle } from '../../core/index.js';
 
-// GID-022 超新星坍缩：星尘内聚 → 核心坍缩 → 白闪 → 冲击波 + 丝状火球 → 冷却消散
+// 超新星坍缩：星尘内聚 → 核心坍缩 → 白闪 → 冲击波 + 丝状火球 → 冷却消散
 // 单次爆发型：节奏 = 蓄聚(0~0.34) → 坍缩(0.34~0.48) → 白闪(0.48~0.56) → 膨胀消散(0.5~1)
 
 export default defineEffect({

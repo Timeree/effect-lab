@@ -1,13 +1,12 @@
 import { defineEffect, TAU, mod, smoothstep, ease, hueShift, mix } from '../../core/index.js';
 
-// GID-005 裂空冲击波 —— 「环形冲击波」(shockwave.ring) 的炫酷增强版：
-// 保留"外扩主环 + 次级环 + 噪声边缘"的特征,升级为三重环、
+// 环形冲击波：外扩主环 + 次级环 + 噪声边缘，升级为三重环、
 // 内侧色相拖尾、旋转的放射状裂纹、贴环飞驰的碎屑与中心闪光
 export default defineEffect({
-  id: 'shockwave.skyrend',
-  name: '裂空冲击波',
+  id: 'shockwave.ring',
+  name: '环形冲击波',
   category: 'shockwave',
-  desc: '增强版环形冲击波：三重环、色相拖尾、放射裂纹、贴环碎屑与中心闪光',
+  desc: '三重环、色相拖尾、放射裂纹、贴环碎屑与中心闪光',
   fps: 16,
   frames: 14,
   params: { color: '#7fd4ff', core: '#ffffff', style: 'smooth', radius: 0.8, width: 0.16, wobble: 0.4, streaks: 12, debris: 14 },

@@ -2,14 +2,13 @@ import { defineEffect, TAU, ease, smoothstep, pulse, spawn, eachParticle, ramp, 
 
 const SMOKE = [0.72, 0.72, 0.78];
 
-// GID-003 湮灭炮焰 —— 「枪口火焰」(muzzle.gun) 的炫酷增强版：
-// 保留亮芯 + 向前火舌 + 侧向分叉 + 硝烟的轮廓,升级为多段色带热场、
+// 枪口火焰：亮芯 + 向前火舌 + 侧向分叉 + 硝烟轮廓，升级为多段色带热场、
 // 内层高温火舌、炮口马赫锥闪光、噼啪电弧、冲击环与火星拖尾
 export default defineEffect({
-  id: 'muzzle.devflame',
-  name: '湮灭炮焰',
+  id: 'muzzle.gun',
+  name: '枪口火焰',
   category: 'muzzle',
-  desc: '增强版枪口火焰：多层热场火舌、马赫锥闪光、噼啪电弧、火星拖尾与冲击环',
+  desc: '多层热场火舌、马赫锥闪光、噼啪电弧、火星拖尾与冲击环',
   fps: 20,
   frames: 8,
   params: { color: '#ff8a2a', core: '#fff4c8', accent: '#7fd4ff', style: 'classic', prongs: 2, length: 0.95, width: 0.19, smoke: 0.6, arcs: 3 },

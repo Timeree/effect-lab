@@ -1,13 +1,12 @@
 import { defineEffect, TAU, ease, mix, spawn, eachParticle } from '../../core/index.js';
 
-// GID-002 曜星爆闪 —— 「十字闪光」(flash.burst) 的炫酷增强版：
-// 保留星形尖峰瞬间展开再消散的特征,叠加双层星芒、延迟二次爆闪、
+// 十字闪光：星形尖峰瞬间展开再消散，叠加双层星芒、延迟二次爆闪、
 // 冲击波环、中心十字星芒与四溅的火星拖尾
 export default defineEffect({
-  id: 'flash.starburst',
-  name: '曜星爆闪',
+  id: 'flash.burst',
+  name: '十字闪光',
   category: 'flash',
-  desc: '增强版十字闪光：双层星芒、延迟二次爆闪、冲击波环与四溅火星拖尾',
+  desc: '双层星芒、延迟二次爆闪、冲击波环与四溅火星拖尾',
   fps: 20,
   frames: 10,
   params: { color: '#ffe9a0', core: '#ffffff', accent: '#ff9d4d', points: 4, length: 0.95, body: 0.5, rot: 0, sparks: 12, shock: 0.6 },

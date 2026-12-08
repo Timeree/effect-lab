@@ -1,15 +1,14 @@
 import { defineEffect, boltPath, spawn, mix, scale, ramp, clamp, TAU } from '../../core/index.js';
 
-// GID-008 湮星弹 —— 「能量球」(projectile.orb) 的炫酷增强版：
-// 保留"翻滚噪声核心 + 下坠彗尾 + 噼啪电火花"的特征,叠加双层反向
-// 旋转的星环、绕行光点、带分支的电弧与沿彗尾洒落的周期余烬。
-// 新增：湍流域扭曲、逐帧能量闪烁、喷出/绕行粒子与核心周围的扭曲等离子环。
+// 能量球：翻滚噪声核心 + 下坠彗尾 + 噼啪电火花，叠加双层反向
+// 旋转的星环、绕行光点、带分支的电弧与沿彗尾洒落的周期余烬，
+// 湍流域扭曲、逐帧能量闪烁、喷出/绕行粒子与核心周围的扭曲等离子环。
 
 export default defineEffect({
-  id: 'projectile.starorb',
-  name: '湮星弹',
+  id: 'projectile.orb',
+  name: '能量球',
   category: 'projectile',
-  desc: '增强版能量球：湍流翻滚核心、双层反向星环、绕行/喷出粒子、分支电弧与彗尾余烬',
+  desc: '湍流翻滚核心、双层反向星环、绕行/喷出粒子、分支电弧与彗尾余烬',
   loop: true,
   fps: 10,
   frames: 12,

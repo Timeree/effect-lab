@@ -1,6 +1,6 @@
 import { defineEffect, TAU, smoothstep, spawn, energyRamp, mix, boltPath, drawBolt, clamp } from '../../core/index.js';
 
-// GID-027 等离子涡流：双段螺旋臂差速旋转 + 反向内层 + 域扭曲蠕动 + 每帧跳动 + 环绕炽粒/火花
+// 等离子涡流：双段螺旋臂差速旋转 + 反向内层 + 域扭曲蠕动 + 每帧跳动 + 环绕炽粒/火花
 // 螺旋臂角度仍是整周期旋转（t*TAU*k）→ 循环无缝；噪声时间位移取整数周期 tP。
 
 const tP = 2; // 噪声随时间流动的位移量（整数周期 → 首尾重合）

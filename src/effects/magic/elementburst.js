@@ -1,6 +1,6 @@
 import { defineEffect, TAU, clamp, smoothstep, pulse, ease, mix, spawn, eachParticle, boltPath, drawBolt } from '../../core/index.js';
 
-// GID-026 元素聚爆：冰 / 火 / 雷三系元素螺旋聚拢，对撞引发三色爆发
+// 元素聚爆：冰 / 火 / 雷三系元素螺旋聚拢，对撞引发三色爆发
 // 节奏 = 三臂聚拢(0~0.55) → 对撞白闪(0.55) → 三瓣冲击 + 冰晶/余烬/电弧(0.55~1)
 
 export default defineEffect({
