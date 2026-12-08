@@ -11,8 +11,9 @@ import shield from './shield/index.js';
 import magic from './magic/index.js';
 import projectile from './projectile/index.js';
 import misc from './misc/index.js';
+import experimental from './experimental/index.js';
 
-export const EFFECTS = [light, flash, muzzle, explosion, shockwave, shield, magic, projectile, misc]
+export const EFFECTS = [light, flash, muzzle, explosion, shockwave, shield, magic, projectile, misc, experimental]
   .flat()
   .map(registerEffect);
 

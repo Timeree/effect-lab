@@ -10,6 +10,7 @@ export const CATEGORIES = [
   { id: 'magic', name: '魔法', en: 'Magic', color: '#c58bff' },
   { id: 'projectile', name: '弹道', en: 'Projectile', color: '#6fb6ff' },
   { id: 'misc', name: '通用', en: 'Misc', color: '#b8c4d6' },
+  { id: 'experimental', name: '实验性', en: 'Experimental', color: '#ff5ca8' },
 ];
 
 export const CATEGORY_MAP = new Map(CATEGORIES.map((c) => [c.id, c]));
