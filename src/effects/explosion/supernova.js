@@ -4,9 +4,9 @@ import { defineEffect, TAU, clamp, smoothstep, pulse, ease, mix, scale, ramp, sp
 // 单次爆发型：节奏 = 蓄聚(0~0.34) → 坍缩(0.34~0.48) → 白闪(0.48~0.56) → 膨胀消散(0.5~1)
 
 export default defineEffect({
-  id: 'exp.022',
-  name: 'GID-022 超新星坍缩',
-  category: 'experimental',
+  id: 'explosion.supernova',
+  name: '超新星坍缩',
+  category: 'explosion',
   desc: '超新星：星尘内聚、核心坍缩、白光爆发、冲击波与丝状火球冷却消散（单次）',
   frames: 22,
   fps: 16,

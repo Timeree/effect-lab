@@ -4,9 +4,9 @@ import { defineEffect, TAU, ease, smoothstep, spawn, eachParticle, ramp, mix, sc
 // 保留"噪声团块膨胀减速 + 白闪 + 冷却成烟"的经典火球轮廓,
 // 升级为多段色带、延迟二次爆燃、冲击波环、带星芒闪烁的火星与余烬
 export default defineEffect({
-  id: 'exp.004',
-  name: 'GID-004 烈焰星爆',
-  category: 'experimental',
+  id: 'explosion.starblast',
+  name: '烈焰星爆',
+  category: 'explosion',
   desc: '增强版火焰爆炸：多段色带火球、延迟二次爆燃、冲击波环与闪烁火星余烬',
   frames: 16,
   fps: 14,

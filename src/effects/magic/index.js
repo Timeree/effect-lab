@@ -9,5 +9,8 @@ import magicRune from './rune.js';
 import magicTeleport from './teleport.js';
 import magicBuff from './buff.js';
 import magicFrost from './frost.js';
+import starCircle from './starcircle.js';
+import arcaneMatrix from './arcanematrix.js';
+import elementBurst from './elementburst.js';
 
-export default [magicCircle, magicPortal, magicLightning, magicSummon, magicHeal, magicCharge, magicRune, magicTeleport, magicBuff, magicFrost];
+export default [magicCircle, magicPortal, magicLightning, magicSummon, magicHeal, magicCharge, magicRune, magicTeleport, magicBuff, magicFrost, starCircle, arcaneMatrix, elementBurst];

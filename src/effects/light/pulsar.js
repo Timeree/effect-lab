@@ -4,9 +4,9 @@ import { defineEffect, TAU, clamp, smoothstep, spawn, polar } from '../../core/i
 // 扫射整圈数、脉动整数频率、结点整程数、星云静态 → 循环无缝。
 
 export default defineEffect({
-  id: 'exp.030',
-  name: 'GID-030 脉冲星扫射',
-  category: 'experimental',
+  id: 'light.pulsar',
+  name: '脉冲星扫射',
+  category: 'light',
   desc: '脉冲星：双极射电束持续扫射、快速脉动、残余星云环与背景星空，可循环',
   loop: true,
   fps: 14,

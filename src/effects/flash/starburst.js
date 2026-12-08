@@ -4,9 +4,9 @@ import { defineEffect, TAU, ease, mix, spawn, eachParticle } from '../../core/in
 // 保留星形尖峰瞬间展开再消散的特征,叠加双层星芒、延迟二次爆闪、
 // 冲击波环、中心十字星芒与四溅的火星拖尾
 export default defineEffect({
-  id: 'exp.002',
-  name: 'GID-002 曜星爆闪',
-  category: 'experimental',
+  id: 'flash.starburst',
+  name: '曜星爆闪',
+  category: 'flash',
   desc: '增强版十字闪光：双层星芒、延迟二次爆闪、冲击波环与四溅火星拖尾',
   fps: 20,
   frames: 10,

@@ -7,9 +7,9 @@ const SYM = { hexagram: 6, triangle: 3, square: 4, pentagram: 5 };
 // 保留双环 + 符文环 + 内接多边形 + 绕行光点的结构,叠加反向旋转的
 // 虚线弧环、向内汇聚的螺旋光点、中心印记与虹彩副色环
 export default defineEffect({
-  id: 'exp.007',
-  name: 'GID-007 星辉法阵',
-  category: 'experimental',
+  id: 'magic.starcircle',
+  name: '星辉法阵',
+  category: 'magic',
   desc: '增强版魔法阵：反向虚线弧环、向内汇聚的螺旋光点、中心印记与虹彩副色',
   loop: true,
   fps: 12,

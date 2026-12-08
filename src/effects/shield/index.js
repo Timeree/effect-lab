@@ -5,5 +5,6 @@ import shieldHit from './hit.js';
 import shieldCharge from './charge.js';
 import shieldBreak from './break.js';
 import shieldRune from './rune.js';
+import prism from './prism.js';
 
-export default [shieldHex, shieldBubble, shieldHit, shieldCharge, shieldBreak, shieldRune];
+export default [shieldHex, shieldBubble, shieldHit, shieldCharge, shieldBreak, shieldRune, prism];

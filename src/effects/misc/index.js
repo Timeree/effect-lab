@@ -9,5 +9,7 @@ import thrust from './thrust.js';
 import pickup from './pickup.js';
 import fire from './fire.js';
 import splash from './splash.js';
+import singularity from './singularity.js';
+import stardust from './stardust.js';
 
-export default [sparks, smoke, ember, electric, scan, dust, thrust, pickup, fire, splash];
+export default [sparks, smoke, ember, electric, scan, dust, thrust, pickup, fire, splash, singularity, stardust];

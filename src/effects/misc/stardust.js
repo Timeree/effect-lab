@@ -4,9 +4,9 @@ import { defineEffect, TAU, clamp, spawn, mix } from '../../core/index.js';
 // 星屑 / 星云整体刚体旋转（整圈数），高速微粒多转一圈，全部整周期 → 无缝。
 
 export default defineEffect({
-  id: 'exp.028',
-  name: 'GID-028 星屑漩涡',
-  category: 'experimental',
+  id: 'misc.stardust',
+  name: '星屑漩涡',
+  category: 'misc',
   desc: '旋涡星系：双旋臂星屑环绕、星云辉光、高速微粒与温暖核心，可循环',
   loop: true,
   fps: 12,

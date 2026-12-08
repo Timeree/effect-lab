@@ -4,9 +4,9 @@ import { defineEffect, TAU, smoothstep, spawn, energyRamp, mix, boltPath, drawBo
 // 螺旋臂 = 刚体整圈旋转（cos 相位整周期）→ 循环无缝。
 
 export default defineEffect({
-  id: 'exp.027',
-  name: 'GID-027 等离子涡流',
-  category: 'experimental',
+  id: 'light.plasmavortex',
+  name: '等离子涡流',
+  category: 'light',
   desc: '等离子涡流：双段螺旋臂差速旋转、内缘亮环、微电弧与环绕炽粒，可循环',
   loop: true,
   fps: 14,

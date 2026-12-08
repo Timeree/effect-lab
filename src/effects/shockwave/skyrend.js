@@ -4,9 +4,9 @@ import { defineEffect, TAU, mod, smoothstep, ease, hueShift, mix } from '../../c
 // 保留"外扩主环 + 次级环 + 噪声边缘"的特征,升级为三重环、
 // 内侧色相拖尾、旋转的放射状裂纹、贴环飞驰的碎屑与中心闪光
 export default defineEffect({
-  id: 'exp.005',
-  name: 'GID-005 裂空冲击波',
-  category: 'experimental',
+  id: 'shockwave.skyrend',
+  name: '裂空冲击波',
+  category: 'shockwave',
   desc: '增强版环形冲击波：三重环、色相拖尾、放射裂纹、贴环碎屑与中心闪光',
   fps: 16,
   frames: 14,

@@ -4,9 +4,9 @@ import { defineEffect, TAU, clamp, smoothstep, pulse, ease, mix, spawn, eachPart
 // 节奏 = 三臂聚拢(0~0.55) → 对撞白闪(0.55) → 三瓣冲击 + 冰晶/余烬/电弧(0.55~1)
 
 export default defineEffect({
-  id: 'exp.026',
-  name: 'GID-026 元素聚爆',
-  category: 'experimental',
+  id: 'magic.elementburst',
+  name: '元素聚爆',
+  category: 'magic',
   desc: '冰火雷三系元素流螺旋聚拢对撞，引发三色冲击与混合粒子爆发（单次）',
   frames: 20,
   fps: 16,

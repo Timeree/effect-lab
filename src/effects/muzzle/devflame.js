@@ -6,9 +6,9 @@ const SMOKE = [0.72, 0.72, 0.78];
 // 保留亮芯 + 向前火舌 + 侧向分叉 + 硝烟的轮廓,升级为多段色带热场、
 // 内层高温火舌、炮口马赫锥闪光、噼啪电弧、冲击环与火星拖尾
 export default defineEffect({
-  id: 'exp.003',
-  name: 'GID-003 湮灭炮焰',
-  category: 'experimental',
+  id: 'muzzle.devflame',
+  name: '湮灭炮焰',
+  category: 'muzzle',
   desc: '增强版枪口火焰：多层热场火舌、马赫锥闪光、噼啪电弧、火星拖尾与冲击环',
   fps: 20,
   frames: 8,

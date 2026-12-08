@@ -4,9 +4,9 @@ import { defineEffect, energyRamp, boltPath, spawn, mix, TAU } from '../../core/
 // 保留"翻滚噪声核心 + 下坠彗尾 + 噼啪电火花"的特征,叠加双层反向
 // 旋转的星环、绕行光点、带分支的电弧与沿彗尾洒落的周期余烬
 export default defineEffect({
-  id: 'exp.008',
-  name: 'GID-008 湮星弹',
-  category: 'experimental',
+  id: 'projectile.starorb',
+  name: '湮星弹',
+  category: 'projectile',
   desc: '增强版能量球：双层反向星环、绕行光点、分支电弧与彗尾余烬',
   loop: true,
   fps: 10,

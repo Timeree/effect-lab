@@ -6,5 +6,6 @@ import shockwaveRipple from './ripple.js';
 import shockwaveSonic from './sonic.js';
 import shockwaveSlam from './slam.js';
 import shockwaveEmp from './emp.js';
+import skyRend from './skyrend.js';
 
-export default [shockwaveRing, shockwaveDual, shockwaveGround, shockwaveRipple, shockwaveSonic, shockwaveSlam, shockwaveEmp];
+export default [shockwaveRing, shockwaveDual, shockwaveGround, shockwaveRipple, shockwaveSonic, shockwaveSlam, shockwaveEmp, skyRend];

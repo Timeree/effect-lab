@@ -18,9 +18,9 @@ const hexAt = (x, y, size, o) => {
 // 保留六边形网格 + 周期扫光带 + 发亮边缘的特征,叠加棱镜虹彩流动、
 // 第二道反向扫光带、周期性冲击涟漪、绕行光点与双层外环
 export default defineEffect({
-  id: 'exp.006',
-  name: 'GID-006 棱镜护盾',
-  category: 'experimental',
+  id: 'shield.prism',
+  name: '棱镜护盾',
+  category: 'shield',
   desc: '增强版六边形护盾：棱镜虹彩流动、双向扫光带、冲击涟漪与绕行光点',
   loop: true,
   fps: 16,

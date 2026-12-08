@@ -7,9 +7,9 @@ const BAND_R = [0.3, 0.46, 0.62, 0.78]; // 吸积盘四条差速带半径
 const BAND_W = [3, 2, 2, 1]; // 各带每循环整圈数（差速旋转）
 
 export default defineEffect({
-  id: 'exp.021',
-  name: 'GID-021 引力奇点',
-  category: 'experimental',
+  id: 'misc.singularity',
+  name: '引力奇点',
+  category: 'misc',
   desc: '黑洞：光子环、差速吸积盘、内旋坠落流与极向喷流，持续流转，可循环',
   loop: true,
   fps: 14,

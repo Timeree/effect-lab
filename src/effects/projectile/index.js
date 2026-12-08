@@ -4,5 +4,6 @@ import orb from './orb.js';
 import rocket from './rocket.js';
 import bolt from './bolt.js';
 import arrow from './arrow.js';
+import starOrb from './starorb.js';
 
-export default [bullet, orb, rocket, bolt, arrow];
+export default [bullet, orb, rocket, bolt, arrow, starOrb];

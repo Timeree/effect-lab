@@ -10,9 +10,9 @@ const RINGS = [
 ];
 
 export default defineEffect({
-  id: 'exp.025',
-  name: 'GID-025 奥术矩阵',
-  category: 'experimental',
+  id: 'magic.arcanematrix',
+  name: '奥术矩阵',
+  category: 'magic',
   desc: '奥术回路矩阵：三层差速旋转的符文环、环上行走的能量脉冲、辐条流光与核心反应堆，可循环',
   loop: true,
   fps: 14,

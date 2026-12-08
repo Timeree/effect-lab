@@ -4,9 +4,9 @@ import { defineEffect, TAU } from '../../core/index.js';
 // 保留呼吸光球与旋转光芒的可辨识特征,叠加第二层反向旋转的副色光芒、
 // 周期性向外发射的脉动冲击环、绕行星屑与多层辉光核心
 export default defineEffect({
-  id: 'exp.001',
-  name: 'GID-001 星核脉冲',
-  category: 'experimental',
+  id: 'light.starpulse',
+  name: '星核脉冲',
+  category: 'light',
   desc: '增强版脉冲光晕：双层反向旋转光芒、脉动冲击环、绕行星屑与多层辉光核心',
   loop: true,
   fps: 16,
