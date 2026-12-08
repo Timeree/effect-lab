@@ -1,10 +1,10 @@
 import { defineEffect, TAU, clamp, fract, spawn, ramp, mix, scale } from '../../core/index.js';
 
-// GID-058 毒雾扩散：绿色瘴气翻涌扩散，气泡与孢子缓缓上浮
+// 毒雾扩散：绿色瘴气翻涌扩散，气泡与孢子缓缓上浮
 export default defineEffect({
-  id: 'exp.058',
-  name: 'GID-058 毒雾扩散',
-  category: 'experimental',
+  id: 'misc.poisoncloud',
+  name: '毒雾扩散',
+  category: 'misc',
   desc: '一团不断翻涌的绿色毒雾，浓淡随噪声起伏，气泡和发光孢子从雾中升起',
   loop: true,
   fps: 14,

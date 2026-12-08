@@ -1,10 +1,10 @@
 import { defineEffect, TAU, clamp, smoothstep, fract, spawn, mix, scale } from '../../core/index.js';
 
-// GID-056 龙卷风：上宽下窄的旋转风柱，夹杂碎屑与地面扬尘
+// 龙卷风：上宽下窄的旋转风柱，夹杂碎屑与地面扬尘
 export default defineEffect({
-  id: 'exp.056',
-  name: 'GID-056 龙卷风',
-  category: 'experimental',
+  id: 'misc.tornado',
+  name: '龙卷风',
+  category: 'misc',
   desc: '上宽下窄的漏斗状龙卷，螺旋尘带持续旋转，碎屑沿风壁翻卷、地面尘土盘旋',
   loop: true,
   fps: 16,

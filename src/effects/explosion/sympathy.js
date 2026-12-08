@@ -1,10 +1,10 @@
 import { defineEffect, TAU, ease, smoothstep, clamp, spawn, eachParticle, ramp, mix, scale, boltPath, drawBolt } from '../../core/index.js';
 
-// GID-042 殉爆连锁：中心大爆后，周围目标按种子决定的顺序逐个殉爆，像弹药库连锁引爆
+// 殉爆连锁：中心大爆后，周围目标按种子决定的顺序逐个殉爆，像弹药库连锁引爆
 export default defineEffect({
-  id: 'exp.042',
-  name: 'GID-042 殉爆连锁',
-  category: 'experimental',
+  id: 'explosion.sympathy',
+  name: '殉爆连锁',
+  category: 'explosion',
   desc: '中心先大爆，随后周围数处目标按种子顺序错峰殉爆，火球、小冲击环与火星连环扩散',
   loop: false,
   frames: 28,

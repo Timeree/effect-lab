@@ -1,10 +1,10 @@
 import { defineEffect, TAU, clamp, smoothstep, fract, spawn, ramp, mix, scale } from '../../core/index.js';
 
-// GID-053 水柱喷涌：从地面泉眼向上升起的旋转水柱，伴随四散回落的水珠与扩散涟漪
+// 水柱喷涌：从地面泉眼向上升起的旋转水柱，伴随四散回落的水珠与扩散涟漪
 export default defineEffect({
-  id: 'exp.053',
-  name: 'GID-053 水柱喷涌',
-  category: 'experimental',
+  id: 'misc.waterjet',
+  name: '水柱喷涌',
+  category: 'misc',
   desc: '泉眼上涌的旋转水柱：流动的水纹、四散回落的水珠和地面涟漪循环不息',
   loop: true,
   fps: 16,

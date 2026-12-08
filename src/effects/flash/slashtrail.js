@@ -2,9 +2,9 @@ import { defineEffect, TAU, mod, fract, smoothstep, mix, hash2 } from '../../cor
 
 // 剑光拖尾：一道弧形刀光绕圈扫过，尾部留下长长的高光残痕
 export default defineEffect({
-  id: 'exp.073',
-  name: 'GID-073 剑光拖尾',
-  category: 'experimental',
+  id: 'flash.slashtrail',
+  name: '剑光拖尾',
+  category: 'flash',
   desc: '弧形刀光连续扫过，尾端拖出长长的高光残痕与细碎光屑',
   loop: true,
   fps: 20,

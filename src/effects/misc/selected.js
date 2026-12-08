@@ -1,10 +1,10 @@
 import { defineEffect, TAU, fract, clamp, spawn } from '../../core/index.js';
 
-// GID-066 选中高亮：脚下旋转的虚线光圈 + 呼吸辉光 + 向上飘的选中星屑
+// 选中高亮：脚下旋转的虚线光圈 + 呼吸辉光 + 向上飘的选中星屑
 export default defineEffect({
-  id: 'exp.066',
-  name: 'GID-066 选中高亮',
-  category: 'experimental',
+  id: 'misc.selected',
+  name: '选中高亮',
+  category: 'misc',
   desc: '角色脚下的椭圆选中圈持续旋转，虚线光段与呼吸辉光交替明暗，并飘起细小星屑',
   loop: true,
   fps: 14,

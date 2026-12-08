@@ -1,10 +1,10 @@
 import { defineEffect, TAU, clamp, fract, spawn, mix, scale } from '../../core/index.js';
 
-// GID-057 风刃疾风：多道弯月形风刃横掠画面，伴随细风速线与翻飞的碎叶
+// 风刃疾风：多道弯月形风刃横掠画面，伴随细风速线与翻飞的碎叶
 export default defineEffect({
-  id: 'exp.057',
-  name: 'GID-057 风刃疾风',
-  category: 'experimental',
+  id: 'misc.windblade',
+  name: '风刃疾风',
+  category: 'misc',
   desc: '弯月形风刃交错横扫，细长气流与碎叶沿风向翻飞，循环往复的疾风切线',
   loop: true,
   fps: 18,

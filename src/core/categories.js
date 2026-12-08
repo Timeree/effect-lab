@@ -8,7 +8,7 @@ export const CATEGORIES = [
   { id: 'shockwave', name: '冲击波', en: 'Shockwave', color: '#7fd4ff' },
   { id: 'shield', name: '护盾', en: 'Shield', color: '#5cf2c8' },
   { id: 'magic', name: '魔法', en: 'Magic', color: '#c58bff' },
-  { id: 'projectile', name: '弹道', en: 'Projectile', color: '#6fb6ff' },
+  { id: 'projectile', name: '炮弹', en: 'Projectile', color: '#6fb6ff' },
   { id: 'misc', name: '通用', en: 'Misc', color: '#b8c4d6' },
   { id: 'experimental', name: '实验性', en: 'Experimental', color: '#ff5ca8' },
 ];

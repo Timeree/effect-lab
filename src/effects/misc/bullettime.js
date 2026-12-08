@@ -2,9 +2,9 @@ import { defineEffect, TAU, fract, smoothstep, mix, hash2 } from '../../core/ind
 
 // 子弹时间拉丝：放射状速度线从中心向外拉长，中心冻结着一颗亮核
 export default defineEffect({
-  id: 'exp.074',
-  name: 'GID-074 子弹时间拉丝',
-  category: 'experimental',
+  id: 'misc.bullettime',
+  name: '子弹时间拉丝',
+  category: 'misc',
   desc: '中心亮核周围炸开放射状速度线，线条被拉长、错拍流动，形成子弹时间拖影',
   loop: true,
   fps: 18,

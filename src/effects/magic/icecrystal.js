@@ -1,10 +1,10 @@
 import { defineEffect, TAU, clamp, fract, spawn, boltPath, mix, sdHex } from '../../core/index.js';
 
-// GID-054 冰晶凝结：由中心向外分叉生长的冰晶枝，带着霜环与闪烁的冷光
+// 冰晶凝结：由中心向外分叉生长的冰晶枝，带着霜环与闪烁的冷光
 export default defineEffect({
-  id: 'exp.054',
-  name: 'GID-054 冰晶凝结',
-  category: 'experimental',
+  id: 'magic.icecrystal',
+  name: '冰晶凝结',
+  category: 'magic',
   desc: '从中心凝结并向四周分叉生长的冰晶，枝杈逐渐伸长又消融，冷光闪烁',
   loop: true,
   fps: 14,

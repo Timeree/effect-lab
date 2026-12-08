@@ -1,10 +1,10 @@
 import { defineEffect, TAU, fract, clamp, smoothstep, spawn, ramp, mix, scale } from '../../core/index.js';
 
-// GID-068 升级光柱：竖直光柱 + 升腾光粒 + 地面扩散光环 + 顶部星芒
+// 升级光柱：竖直光柱 + 升腾光粒 + 地面扩散光环 + 顶部星芒
 export default defineEffect({
-  id: 'exp.068',
-  name: 'GID-068 升级光柱',
-  category: 'experimental',
+  id: 'magic.levelup',
+  name: '升级光柱',
+  category: 'magic',
   desc: '一道竖直光柱从天而降，光粒沿柱体不断上浮，地面光环扩散，顶部星光炸开',
   loop: true,
   fps: 16,

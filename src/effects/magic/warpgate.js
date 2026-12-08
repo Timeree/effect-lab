@@ -2,9 +2,9 @@ import { defineEffect, TAU, clamp, smoothstep, ramp, scale, spawn } from '../../
 
 // 空间扭曲门：椭圆环被噪声拧出波纹，内部螺旋向中心旋转，边缘环绕光点
 export default defineEffect({
-  id: 'exp.071',
-  name: 'GID-071 空间扭曲门',
-  category: 'experimental',
+  id: 'magic.warpgate',
+  name: '空间扭曲门',
+  category: 'magic',
   desc: '被噪声拧弯的椭圆空间门：波纹环、向内旋转的螺旋时空与环绕光点',
   loop: true,
   fps: 14,

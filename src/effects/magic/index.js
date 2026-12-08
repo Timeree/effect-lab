@@ -11,5 +11,11 @@ import magicBuff from './buff.js';
 import magicFrost from './frost.js';
 import arcaneMatrix from './arcanematrix.js';
 import elementBurst from './elementburst.js';
+import iceCrystal from './icecrystal.js';
+import thorns from './thorns.js';
+import levelUp from './levelup.js';
+import warpGate from './warpgate.js';
+import reassemble from './reassemble.js';
+import rift from './rift.js';
 
-export default [magicCircle, magicPortal, magicLightning, magicSummon, magicHeal, magicCharge, magicRune, magicTeleport, magicBuff, magicFrost, arcaneMatrix, elementBurst];
+export default [magicCircle, magicPortal, magicLightning, magicSummon, magicHeal, magicCharge, magicRune, magicTeleport, magicBuff, magicFrost, arcaneMatrix, elementBurst, iceCrystal, thorns, levelUp, warpGate, reassemble, rift];

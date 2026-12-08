@@ -1,10 +1,10 @@
 import { defineEffect, TAU, ease, smoothstep, clamp, spawn, eachParticle, ramp, mix, scale } from '../../core/index.js';
 
-// GID-041 复合爆裂：白闪 → 火球 → 冲击波 → 破片 → 火星 → 残烟，各层错峰出现
+// 复合爆裂：白闪 → 火球 → 冲击波 → 破片 → 火星 → 残烟，各层错峰出现
 export default defineEffect({
-  id: 'exp.041',
-  name: 'GID-041 复合爆裂',
-  category: 'experimental',
+  id: 'explosion.multiburst',
+  name: '复合爆裂',
+  category: 'explosion',
   desc: '最完整的单次爆炸：白闪、扩张火球、冲击波环、带拖尾的破片、火星与上升残烟层层叠加',
   loop: false,
   frames: 26,

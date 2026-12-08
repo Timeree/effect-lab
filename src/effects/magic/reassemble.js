@@ -2,9 +2,9 @@ import { defineEffect, TAU, fract, smoothstep, mix, hash2, sdNgon, spawn } from 
 
 // 闪烁重组：方块构成的符号在圆 / 方 / 三角之间变形，块面不断闪断、错位
 export default defineEffect({
-  id: 'exp.075',
-  name: 'GID-075 闪烁重组',
-  category: 'experimental',
+  id: 'magic.reassemble',
+  name: '闪烁重组',
+  category: 'magic',
   desc: '方块拼成的符号在圆、方、三角之间连续变形，块面闪烁、错位、短暂散开再重组',
   loop: true,
   fps: 14,

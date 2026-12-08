@@ -1,10 +1,10 @@
 import { defineEffect, TAU, ease, smoothstep, pulse, clamp, spawn, eachParticle, ramp, mix, scale, boltPath, drawBolt } from '../../core/index.js';
 
-// GID-044 湮灭奇点：能量内旋汇聚 → 核心增亮 → 白闪 → 等离子爆裂 + 放射电弧 + 冲击环 + 星屑
+// 湮灭奇点：能量内旋汇聚 → 核心增亮 → 白闪 → 等离子爆裂 + 放射电弧 + 冲击环 + 星屑
 export default defineEffect({
-  id: 'exp.044',
-  name: 'GID-044 湮灭奇点',
-  category: 'experimental',
+  id: 'explosion.annihilation',
+  name: '湮灭奇点',
+  category: 'explosion',
   desc: '先向内塌缩：螺旋流光收束、核心增亮，随即白闪炸开等离子体、放射电弧、冲击波与四散星屑',
   loop: false,
   frames: 28,

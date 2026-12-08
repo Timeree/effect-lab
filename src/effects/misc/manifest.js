@@ -2,9 +2,9 @@ import { defineEffect, TAU, smoothstep, mix, spawn } from '../../core/index.js';
 
 // 现身汇聚：粒子从四周螺旋收拢成能量核，随即又散回外圈
 export default defineEffect({
-  id: 'exp.070',
-  name: 'GID-070 现身汇聚',
-  category: 'experimental',
+  id: 'misc.manifest',
+  name: '现身汇聚',
+  category: 'misc',
   desc: '发光粒子从四周螺旋向中心收拢，聚成明亮能量核，随后又散回外圈',
   loop: true,
   fps: 16,

@@ -1,44 +1,25 @@
 // 实验性分类特效清单(GID 编号 + 主题分段)
 // GID 约定:id = exp.<三位编号>,name 以 GID-<编号> 开头,文件名 gid<编号>.js
-// 主题分段:041-044 复合爆炸 | 053-059 元素/自然 | 061-068 状态/反馈 | 069-076 过渡/轨迹
-// (045-052 环境氛围、079-084 全屏后处理已移除:满屏内容当精灵用会被裁成方块)
 // 新增 = 新建 gid###.js + 在下面 import 并加进数组(编号不要与现有重复)
 
-// —— 41–44 复合爆炸 ——
-import gid041 from './gid041.js'; // GID-041 复合爆裂
-import gid042 from './gid042.js'; // GID-042 殉爆连锁
-import gid043 from './gid043.js'; // GID-043 岩浆迸发
-import gid044 from './gid044.js'; // GID-044 湮灭奇点
+// —— 101–106 炫酷炮弹 ——
+import gid101 from './gid101.js'; // GID-101 能量炮弹
+import gid102 from './gid102.js'; // GID-102 等离子炮弹
+import gid103 from './gid103.js'; // GID-103 电弧炮弹
+import gid104 from './gid104.js'; // GID-104 奇点炮弹
+import gid105 from './gid105.js'; // GID-105 霜冻炮弹
+import gid106 from './gid106.js'; // GID-106 追踪炮弹
 
-// —— 53–59 元素 / 自然 ——
-import gid053 from './gid053.js'; // GID-053 水柱喷涌
-import gid054 from './gid054.js'; // GID-054 冰晶凝结
-import gid056 from './gid056.js'; // GID-056 龙卷风
-import gid057 from './gid057.js'; // GID-057 风刃疾风
-import gid058 from './gid058.js'; // GID-058 毒雾扩散
-import gid059 from './gid059.js'; // GID-059 荆棘藤蔓
+// —— 107–108 等离子电弧 ——
+import gid107 from './gid107.js'; // GID-107 等离子电弧
+import gid108 from './gid108.js'; // GID-108 链式电弧
 
-// —— 61–68 状态 / 反馈 ——
-import gid061 from './gid061.js'; // GID-061 中毒
-import gid063 from './gid063.js'; // GID-063 冻结
-import gid064 from './gid064.js'; // GID-064 隐身
-import gid065 from './gid065.js'; // GID-065 眩晕
-import gid066 from './gid066.js'; // GID-066 选中高亮
-import gid067 from './gid067.js'; // GID-067 落点预警
-import gid068 from './gid068.js'; // GID-068 升级光柱
-
-// —— 69–76 过渡 / 轨迹 ——
-import gid070 from './gid070.js'; // GID-070 现身汇聚
-import gid071 from './gid071.js'; // GID-071 空间扭曲门
-import gid072 from './gid072.js'; // GID-072 冲刺残影
-import gid073 from './gid073.js'; // GID-073 剑光拖尾
-import gid074 from './gid074.js'; // GID-074 子弹时间拉丝
-import gid075 from './gid075.js'; // GID-075 闪烁重组
-import gid076 from './gid076.js'; // GID-076 空间裂缝
+// —— 109–110 爆炸光效 ——
+import gid109 from './gid109.js'; // GID-109 能量爆闪
+import gid110 from './gid110.js'; // GID-110 环形光爆
 
 export default [
-  gid041, gid042, gid043, gid044,
-  gid053, gid054, gid056, gid057, gid058, gid059,
-  gid061, gid063, gid064, gid065, gid066, gid067, gid068,
-  gid070, gid071, gid072, gid073, gid074, gid075, gid076,
+  gid101, gid102, gid103, gid104, gid105, gid106,
+  gid107, gid108,
+  gid109, gid110,
 ];

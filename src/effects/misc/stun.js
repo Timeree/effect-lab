@@ -1,10 +1,10 @@
 import { defineEffect, TAU, clamp, spawn } from '../../core/index.js';
 
-// GID-065 眩晕：头顶一圈小星星绕圈旋转 + 虚线轨道 + 四散火花
+// 眩晕：头顶一圈小星星绕圈旋转 + 虚线轨道 + 四散火花
 export default defineEffect({
-  id: 'exp.065',
-  name: 'GID-065 眩晕',
-  category: 'experimental',
+  id: 'misc.stun',
+  name: '眩晕',
+  category: 'misc',
   desc: '头顶一圈小星星绕椭圆轨道旋转、上下起伏，并拖着旋转的虚线光轨与零星火花',
   loop: true,
   fps: 14,

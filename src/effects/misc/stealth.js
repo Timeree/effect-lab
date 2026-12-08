@@ -1,10 +1,10 @@
 import { defineEffect, TAU, fract, clamp, pulse, spawn } from '../../core/index.js';
 
-// GID-064 隐身：半透明轮廓 + 扫描光带 + 断续的轮廓闪光
+// 隐身：半透明轮廓 + 扫描光带 + 断续的轮廓闪光
 export default defineEffect({
-  id: 'exp.064',
-  name: 'GID-064 隐身',
-  category: 'experimental',
+  id: 'misc.stealth',
+  name: '隐身',
+  category: 'misc',
   desc: '身体只剩半透明的冷光轮廓，扫描带上下流动，并周期性地断续闪出亮边',
   loop: true,
   fps: 16,

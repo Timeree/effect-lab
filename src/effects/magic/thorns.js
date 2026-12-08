@@ -1,10 +1,10 @@
 import { defineEffect, TAU, clamp, smoothstep, spawn, eachParticle, mix, scale } from '../../core/index.js';
 
-// GID-059 荆棘藤蔓：多根带刺藤蔓从泥土中钻出、卷曲生长，展开叶片
+// 荆棘藤蔓：多根带刺藤蔓从泥土中钻出、卷曲生长，展开叶片
 export default defineEffect({
-  id: 'exp.059',
-  name: 'GID-059 荆棘藤蔓',
-  category: 'experimental',
+  id: 'magic.thorns',
+  name: '荆棘藤蔓',
+  category: 'magic',
   desc: '带刺的藤蔓从土里钻出并向上卷曲生长，侧枝、尖刺与叶片依次展开后回缩',
   loop: true,
   fps: 14,

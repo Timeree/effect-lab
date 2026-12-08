@@ -2,9 +2,9 @@ import { defineEffect, TAU, smoothstep, mix, hash2 } from '../../core/index.js';
 
 // 冲刺残影：横向突进的剪影拖着多道错位半透明残影与速度线
 export default defineEffect({
-  id: 'exp.072',
-  name: 'GID-072 冲刺残影',
-  category: 'experimental',
+  id: 'misc.dashtrail',
+  name: '冲刺残影',
+  category: 'misc',
   desc: '剪影高速横穿画面，身后留下多道错位、渐隐的半透明残影与速度线',
   loop: true,
   fps: 20,

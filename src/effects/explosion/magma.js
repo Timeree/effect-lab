@@ -1,10 +1,10 @@
 import { defineEffect, TAU, ease, smoothstep, pulse, clamp, spawn, eachParticle, ramp, mix, scale } from '../../core/index.js';
 
-// GID-043 岩浆迸发：地面放射裂缝先亮起，随后多道岩浆柱喷发，火球、岩块、余烬与浓烟扩散
+// 岩浆迸发：地面放射裂缝先亮起，随后多道岩浆柱喷发，火球、岩块、余烬与浓烟扩散
 export default defineEffect({
-  id: 'exp.043',
-  name: 'GID-043 岩浆迸发',
-  category: 'experimental',
+  id: 'explosion.magma',
+  name: '岩浆迸发',
+  category: 'explosion',
   desc: '地裂喷发：放射状焦痕与炽热缝先蔓延，多道岩浆柱向上喷涌，伴随火球、飞散岩块、余烬与浓烟',
   loop: false,
   frames: 28,

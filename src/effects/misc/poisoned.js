@@ -1,10 +1,10 @@
 import { defineEffect, TAU, fract, clamp, spawn } from '../../core/index.js';
 
-// GID-061 中毒：脚下病态绿雾缓慢翻涌，毒泡不断冒出、摇摆上升并在顶端破裂
+// 中毒：脚下病态绿雾缓慢翻涌，毒泡不断冒出、摇摆上升并在顶端破裂
 export default defineEffect({
-  id: 'exp.061',
-  name: 'GID-061 中毒',
-  category: 'experimental',
+  id: 'misc.poisoned',
+  name: '中毒',
+  category: 'misc',
   desc: '角色周身散发病态绿雾，毒泡从脚下不断冒出、摇摆上升并逐个破裂',
   loop: true,
   fps: 14,

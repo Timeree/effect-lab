@@ -1,10 +1,10 @@
 import { defineEffect, TAU, fract, clamp, spawn } from '../../core/index.js';
 
-// GID-063 冻结：体内悬浮并缓慢旋转的冰晶，外层冷雾、边缘冰棱与飘落的霜屑
+// 冻结：体内悬浮并缓慢旋转的冰晶，外层冷雾、边缘冰棱与飘落的霜屑
 export default defineEffect({
-  id: 'exp.063',
-  name: 'GID-063 冻结',
-  category: 'experimental',
+  id: 'misc.frozen',
+  name: '冻结',
+  category: 'misc',
   desc: '角色被寒冰封住：体内悬浮着缓慢自转的冰晶，外侧冷雾流动、边缘结出冰棱，霜屑缓缓飘落',
   loop: true,
   fps: 14,

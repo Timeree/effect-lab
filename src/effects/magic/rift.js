@@ -2,9 +2,9 @@ import { defineEffect, TAU, fract, clamp, smoothstep, spawn, eachParticle, boltP
 
 // 空间裂缝：锯齿状的裂隙从中间撕开，露出暗色缝隙与炽亮边缘
 export default defineEffect({
-  id: 'exp.076',
-  name: 'GID-076 空间裂缝',
-  category: 'experimental',
+  id: 'magic.rift',
+  name: '空间裂缝',
+  category: 'magic',
   desc: '锯齿状空间裂隙周期性撕开又闭合，炽亮边缘包裹暗色裂缝，碎屑向外飘散',
   loop: true,
   fps: 16,

@@ -1,10 +1,10 @@
 import { defineEffect, TAU, clamp, fract, smoothstep, spawn } from '../../core/index.js';
 
-// GID-067 AOE 预警：旋转危险边界 + 向内收拢的旋纹波 + 逼近的收缩环
+// AOE 预警：旋转危险边界 + 向内收拢的旋纹波 + 逼近的收缩环
 export default defineEffect({
-  id: 'exp.067',
-  name: 'GID-067 落点预警',
-  category: 'experimental',
+  id: 'misc.telegraph',
+  name: '落点预警',
+  category: 'misc',
   desc: '脚下的红色危险区：外圈旋转警戒刻度，内部旋纹持续转动，一圈圈波纹不断向内逼近',
   loop: true,
   fps: 16,
