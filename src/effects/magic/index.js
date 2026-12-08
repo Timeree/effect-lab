@@ -1,5 +1,4 @@
 // magic 分类特效清单（在此登记本分类的全部特效）
-import magicCircle from './circle.js';
 import magicPortal from './portal.js';
 import magicLightning from './lightning.js';
 import magicSummon from './summon.js';
@@ -13,4 +12,4 @@ import starCircle from './starcircle.js';
 import arcaneMatrix from './arcanematrix.js';
 import elementBurst from './elementburst.js';
 
-export default [magicCircle, magicPortal, magicLightning, magicSummon, magicHeal, magicCharge, magicRune, magicTeleport, magicBuff, magicFrost, starCircle, arcaneMatrix, elementBurst];
+export default [magicPortal, magicLightning, magicSummon, magicHeal, magicCharge, magicRune, magicTeleport, magicBuff, magicFrost, starCircle, arcaneMatrix, elementBurst];

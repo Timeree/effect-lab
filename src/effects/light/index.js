@@ -1,4 +1,3 @@
-import lightPulse from './pulse.js';
 import lightRays from './rays.js';
 import lightBeam from './beam.js';
 import lightFlare from './flare.js';
@@ -10,4 +9,4 @@ import starPulse from './starpulse.js';
 import plasmaVortex from './plasmavortex.js';
 import pulsar from './pulsar.js';
 
-export default [lightPulse, lightRays, lightBeam, lightFlare, lightAura, lightLaser, lightSparkle, lightHalo, starPulse, plasmaVortex, pulsar];
+export default [lightRays, lightBeam, lightFlare, lightAura, lightLaser, lightSparkle, lightHalo, starPulse, plasmaVortex, pulsar];
