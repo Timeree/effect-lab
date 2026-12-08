@@ -28,7 +28,6 @@ import gid067 from './gid067.js'; // GID-067 落点预警
 import gid068 from './gid068.js'; // GID-068 升级光柱
 
 // —— 69–76 过渡 / 轨迹 ——
-import gid069 from './gid069.js'; // GID-069 像素溶解
 import gid070 from './gid070.js'; // GID-070 现身汇聚
 import gid071 from './gid071.js'; // GID-071 空间扭曲门
 import gid072 from './gid072.js'; // GID-072 冲刺残影
@@ -41,5 +40,5 @@ export default [
   gid041, gid042, gid043, gid044,
   gid053, gid054, gid056, gid057, gid058, gid059,
   gid061, gid063, gid064, gid065, gid066, gid067, gid068,
-  gid069, gid070, gid071, gid072, gid073, gid074, gid075, gid076,
+  gid070, gid071, gid072, gid073, gid074, gid075, gid076,
 ];
