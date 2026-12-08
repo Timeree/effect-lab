@@ -1,0 +1,115 @@
+# 特效实验室 · Effect Lab
+
+代码生成的 2D 俯视像素特效库,带网页预览与图集导出,可打包为单文件静态页。
+
+**在线使用:** <https://timeree.github.io/effect-lab/>
+
+全部特效由代码实时生成(无贴图),参数可调、逐帧可复现,适合独立游戏 / 像素游戏的项目符号、爆炸、法术等视觉素材。
+
+## 特性
+
+- **67 个特效,9 大分类**:光效、闪光、炮火、爆炸、冲击波、护盾、魔法、弹道、通用
+- **实时预览**:逐帧播放 / 拖动 / 循环,网格 / 深色 / 地面 / 浅色四种背景,正常 / 加色两种混合
+- **参数可调**:每个特效带专属参数(颜色、数量、尺寸、强度……),实时生效并本地记忆
+- **确定性**:同一种子逐帧完全可复现,换种子即可得到不同变体
+- **一键导出**:横向逐帧 PNG 图集 / 当前帧 PNG / JSON 元数据,支持批量导出整个分类
+- **像素后处理**:色阶量化、有序抖动、泛光,导出即得像素画风格
+- **单文件分发**:`npm run build` 打包成 `effect-lab.html`,双击即可离线打开
+
+## 快速开始
+
+```bash
+npm install
+npm start        # 打开 http://localhost:5173
+```
+
+零运行时依赖,仅需 Node.js(开发依赖只有 esbuild,用于单文件打包)。
+
+## 脚本
+
+| 命令 | 说明 |
+|---|---|
+| `npm start` | 启动本地预览服务器(端口默认 5173,可用 `node server.mjs 端口` 改) |
+| `npm run check` | 回归校验:逐个特效检查定义合法性、可渲染性、确定性、循环无缝、参数鲁棒性 |
+| `npm run sheets` | 批量渲染图集到 `/tmp/pvfx-sheets`(可选 `--out --size --frames --scale --cols --bg --params`) |
+| `npm run build` | 把 CSS 与全部 ES 模块打进单文件 `effect-lab.html` |
+
+## 项目结构
+
+```
+effect-lab/
+├── index.html               网页入口
+├── css/lab.css              全部样式
+├── server.mjs               零依赖静态服务器(npm start)
+├── effect-lab.html          单文件打包产物(npm run build 生成,已 gitignore 之外直接提交)
+├── src/
+│   ├── core/                框架(特效作者只需 import 这一个目录)
+│   │   ├── registry.js      特效注册表
+│   │   ├── effect.js        特效定义 / 实例 / 渲染上下文 / 自动取景
+│   │   ├── surface.js       像素画布 Surface(绘制图元 + 后处理)
+│   │   ├── particles.js     粒子发射器
+│   │   ├── noise.js         噪声
+│   │   ├── rng.js           可复现随机数
+│   │   ├── color.js         颜色工具
+│   │   ├── categories.js    分类定义
+│   │   └── util.js          通用工具
+│   ├── effects/             特效,按分类一个目录,每类一个 index.js 清单
+│   │   ├── light/ flash/ muzzle/ explosion/
+│   │   ├── shockwave/ shield/ magic/ projectile/ misc/
+│   └── web/                 网页 UI
+│       ├── app.js           入口:状态、列表、弹窗、事件
+│       ├── list.js          特效列表(缩略图动画)
+│       ├── player.js        预览播放器
+│       ├── controls.js      参数控件(滑杆 / 颜色 / 下拉 / 开关)
+│       ├── sheet.js         图集预览
+│       ├── exporter.js      PNG / JSON 导出
+│       └── dom.js           DOM 工具
+└── tools/
+    ├── check.mjs            回归校验
+    ├── render-sheets.mjs    批量渲染图集
+    ├── build-standalone.mjs 单文件打包
+    └── png.mjs              极简 PNG 编码器
+```
+
+## 新增一个特效
+
+1. 在 `src/effects/<分类>/` 新建文件,例如 `src/effects/magic/myfx.js`:
+
+```js
+import { defineEffect, TAU } from '../../core/index.js';
+
+export default defineEffect({
+  id: 'magic.myfx',            // 全库唯一
+  name: '我的特效',
+  category: 'magic',
+  desc: '一句话描述',
+  loop: true,                  // 循环特效首尾无缝
+  fps: 14,
+  params: { color: '#ff8a2a', count: 6 },   // 每个参数必须有默认值
+  schema: [                    // 参数面板(顺序即 UI 顺序)
+    { key: 'color', label: '主色', type: 'color' },
+    { key: 'count', label: '数量', type: 'int', min: 1, max: 12, step: 1 },
+  ],
+  render(c) {
+    const { s, t, p } = c;     // s=画布, t=进度 0..1, p=参数
+    // 用 s.each / s.glow / s.line / s.ring ... 画到画布上
+  },
+});
+```
+
+2. 在该分类的 `index.js` 里 `import` 并加进数组。
+3. `npm run check` 校验通过即可。
+
+> 规则:`id` 全库唯一;`params` 里的每个键都必须出现在 `schema` 中且有默认值;
+> 参数名不要用保留字(`seed/size/zoom/frames/speed/repeat/loop/scale/levels/alphaLevels/dither/bloom`)。
+
+## 导出格式
+
+- **PNG 图集**:横向逐帧排列,一行一循环;文件名含尺寸与帧数
+- **当前帧**:单独导出某一帧
+- **JSON**:尺寸、帧数、帧率、循环、种子、全部参数,方便引擎侧对接
+- **批量导出**:一次导出当前分类下所有特效
+
+## License
+
+[MIT](./LICENSE)
