@@ -1,0 +1,94 @@
+// 带种子的值噪声 / fBm / Worley 噪声（无 DOM 依赖）
+import { hash2 } from './util.js';
+
+const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+const wrap = (v, p) => (p > 0 ? ((v % p) + p) % p : v);
+
+function lattice(x, y, z, seed, px, py, pz) {
+  return hash2(wrap(x, px) + wrap(z, pz) * 57, wrap(y, py) + wrap(z, pz) * 131, seed);
+}
+
+/** 三维值噪声，返回 [0,1]；px/py/pz > 0 时在对应轴上按整数周期平铺（用于无缝循环） */
+export function noise3(x, y, z = 0, seed = 0, px = 0, py = 0, pz = 0) {
+  const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
+  const fx = fade(x - x0), fy = fade(y - y0), fz = fade(z - z0);
+  const a = lattice(x0, y0, z0, seed, px, py, pz), b = lattice(x0 + 1, y0, z0, seed, px, py, pz);
+  const c = lattice(x0, y0 + 1, z0, seed, px, py, pz), d = lattice(x0 + 1, y0 + 1, z0, seed, px, py, pz);
+  const e = lattice(x0, y0, z0 + 1, seed, px, py, pz), f = lattice(x0 + 1, y0, z0 + 1, seed, px, py, pz);
+  const g = lattice(x0, y0 + 1, z0 + 1, seed, px, py, pz), h = lattice(x0 + 1, y0 + 1, z0 + 1, seed, px, py, pz);
+  const ab = a + (b - a) * fx, cd = c + (d - c) * fx, ef = e + (f - e) * fx, gh = g + (h - g) * fx;
+  const abcd = ab + (cd - ab) * fy, efgh = ef + (gh - ef) * fy;
+  return abcd + (efgh - abcd) * fz;
+}
+
+export const noise2 = (x, y, seed = 0, px = 0, py = 0) => noise3(x, y, 0, seed, px, py, 0);
+
+/** 分形布朗运动，返回约 [0,1] */
+export function fbm3(x, y, z = 0, octaves = 4, seed = 0, lac = 2, gain = 0.5) {
+  let amp = 0.5, sum = 0, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * noise3(x, y, z, seed + i * 101);
+    norm += amp;
+    x *= lac; y *= lac; z *= lac;
+    amp *= gain;
+  }
+  return sum / norm;
+}
+
+export const fbm2 = (x, y, octaves = 4, seed = 0, lac = 2, gain = 0.5) => fbm3(x, y, 0, octaves, seed, lac, gain);
+
+/** 可平铺 fBm：周期为 period（整数）；循环特效只要在一个循环内位移 period 的整数倍即可无缝 */
+export function pfbm2(x, y, period, octaves = 3, seed = 0, gain = 0.5) {
+  let amp = 0.5, sum = 0, norm = 0, f = 1;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * noise3(x * f, y * f, 0, seed + i * 101, period * f, period * f, 0);
+    norm += amp;
+    f *= 2;
+    amp *= gain;
+  }
+  return sum / norm;
+}
+
+/** 脊状噪声，返回 [0,1]，值越大越接近"亮线" */
+export function ridged2(x, y, octaves = 3, seed = 0) {
+  let amp = 0.5, sum = 0, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const n = 1 - Math.abs(noise3(x, y, 0, seed + i * 101) * 2 - 1);
+    sum += amp * n * n;
+    norm += amp;
+    x *= 2; y *= 2;
+    amp *= 0.5;
+  }
+  return sum / norm;
+}
+
+/** Worley（细胞）噪声：返回 [F1, F2]，可平铺（period 为整数） */
+export function worley2(x, y, seed = 0, period = 0, out = [0, 0]) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  let f1 = 9, f2 = 9;
+  for (let j = -1; j <= 1; j++) {
+    for (let i = -1; i <= 1; i++) {
+      const cx = xi + i, cy = yi + j;
+      const hx = wrap(cx, period), hy = wrap(cy, period);
+      const px = cx + hash2(hx, hy, seed), py = cy + hash2(hx, hy, seed + 57);
+      const d = Math.hypot(px - x, py - y);
+      if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d;
+    }
+  }
+  out[0] = f1; out[1] = f2;
+  return out;
+}
+
+/** 绑定种子的噪声工具集，特效里直接用 c.noise */
+export function makeNoise(seed) {
+  return {
+    seed,
+    n2: (x, y) => noise2(x, y, seed),
+    n3: (x, y, z) => noise3(x, y, z, seed),
+    fbm2: (x, y, oct = 4) => fbm2(x, y, oct, seed),
+    fbm3: (x, y, z, oct = 4) => fbm3(x, y, z, oct, seed),
+    pfbm2: (x, y, period, oct = 3) => pfbm2(x, y, period, oct, seed),
+    ridged: (x, y, oct = 3) => ridged2(x, y, oct, seed),
+    worley: (x, y, period = 0) => worley2(x, y, seed, period),
+  };
+}

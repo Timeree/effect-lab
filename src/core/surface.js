@@ -1,0 +1,414 @@
+// 浮点像素画布：所有绘制都在"单位坐标"里进行
+//   · 原点 (0,0) 在画面中心，x 向右、y 向下
+//   · 画面长边对应 [-1, 1]（方形画面即 x,y ∈ [-1,1]）
+//   · 半径 / 线宽同样以"半边长"为单位，因此特效与分辨率、缩放无关
+// 缓冲为预乘 RGBA 浮点：add* 为加色（发光），over* 为普通覆盖。
+import { bayer, smoothstep, sdSegment } from './util.js';
+import { noise3 } from './noise.js';
+import { hex } from './color.js';
+
+/** 颜色参数既接受 [r,g,b] 数组，也接受 '#rrggbb' 字符串 */
+const rgb = (c) => (typeof c === 'string' ? hex(c) : c);
+
+export class Surface {
+  constructor(w, h, zoom = 1) {
+    this.w = w;
+    this.h = h;
+    this.data = new Float32Array(w * h * 4);
+    this.heat = null; // 可选的标量场（热度），供 emit() 映射成颜色
+    this._b1 = null;
+    this._b2 = null;
+    this.setZoom(zoom);
+  }
+
+  setZoom(z) {
+    this.zoom = z;
+    this.unit = (Math.max(this.w, this.h) / 2) * z; // 每单位对应的像素数
+    this.cx = this.w / 2;
+    this.cy = this.h / 2;
+  }
+
+  clear() {
+    this.data.fill(0);
+    if (this.heat) this.heat.fill(0);
+  }
+
+  /** 单位坐标 → 像素坐标 */
+  X(x) { return this.cx + x * this.unit; }
+  Y(y) { return this.cy + y * this.unit; }
+
+  // ---------- 像素级操作（px, py 为整数像素坐标） ----------
+
+  addPx(px, py, r, g, b, a = 1) {
+    if (px < 0 || py < 0 || px >= this.w || py >= this.h) return;
+    const i = (py * this.w + px) * 4, d = this.data;
+    d[i] += r * a; d[i + 1] += g * a; d[i + 2] += b * a;
+    d[i + 3] += a * (1 - d[i + 3]);
+  }
+
+  overPx(px, py, r, g, b, a = 1) {
+    if (px < 0 || py < 0 || px >= this.w || py >= this.h) return;
+    const i = (py * this.w + px) * 4, d = this.data, ia = 1 - a;
+    d[i] = r * a + d[i] * ia; d[i + 1] = g * a + d[i + 1] * ia; d[i + 2] = b * a + d[i + 2] * ia;
+    d[i + 3] = a + d[i + 3] * ia;
+  }
+
+  /** 像素级写入（additive 决定加色还是覆盖） */
+  putPx(px, py, col, a, additive) {
+    col = rgb(col);
+    if (additive) this.addPx(px, py, col[0], col[1], col[2], a);
+    else this.overPx(px, py, col[0], col[1], col[2], a);
+  }
+
+  /** 像素级压暗：把已有内容的颜色与透明度乘以 k（画裂纹、焦痕用） */
+  mulPx(px, py, k) {
+    if (px < 0 || py < 0 || px >= this.w || py >= this.h) return;
+    const i = (py * this.w + px) * 4, d = this.data;
+    d[i] *= k; d[i + 1] *= k; d[i + 2] *= k; d[i + 3] *= k;
+  }
+
+  // ---------- 单位坐标基本图元 ----------
+
+  add(x, y, col, a = 1) {
+    col = rgb(col);
+    this.addPx(Math.floor(this.X(x)), Math.floor(this.Y(y)), col[0], col[1], col[2], a);
+  }
+
+  over(x, y, col, a = 1) {
+    col = rgb(col);
+    this.overPx(Math.floor(this.X(x)), Math.floor(this.Y(y)), col[0], col[1], col[2], a);
+  }
+
+  /** 加色径向光晕：强度 = intensity * (1 - d/radius)^power，颜色与透明度同步缩放（淡出时不会发黑） */
+  glow(x, y, radius, col, intensity = 1, power = 2) {
+    col = rgb(col);
+    const cx = this.X(x), cy = this.Y(y), R = radius * this.unit;
+    if (R <= 0 || intensity <= 0) return;
+    const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(this.w - 1, Math.ceil(cx + R));
+    const y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(this.h - 1, Math.ceil(cy + R));
+    const ir = 1 / R, r = col[0], g = col[1], b = col[2];
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const d = Math.sqrt(dx * dx + dy * dy) * ir;
+        if (d >= 1) continue;
+        const v = d <= 0 ? 1 : Math.pow(1 - d, power);
+        this.addPx(px, py, r, g, b, v * intensity);
+      }
+    }
+  }
+
+  /** 实心圆：soft 为边缘柔化比例（0 = 硬边） */
+  disc(x, y, radius, col, alpha = 1, soft = 0.2, additive = false) {
+    col = rgb(col);
+    const cx = this.X(x), cy = this.Y(y), R = radius * this.unit;
+    if (R <= 0) return;
+    const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(this.w - 1, Math.ceil(cx + R));
+    const y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(this.h - 1, Math.ceil(cy + R));
+    const ir = 1 / R, inner = 1 - soft;
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const d = Math.sqrt(dx * dx + dy * dy) * ir;
+        if (d >= 1) continue;
+        const v = soft > 0 && d > inner ? smoothstep(1, inner, d) : 1;
+        this.putPx(px, py, col, v * alpha, additive);
+      }
+    }
+  }
+
+  /** 圆环：radius 为中心半径，width 为环宽，soft 为环内柔化比例（1 = 完全平滑） */
+  ring(x, y, radius, width, col, alpha = 1, soft = 1, additive = true) {
+    col = rgb(col);
+    const cx = this.X(x), cy = this.Y(y), R = radius * this.unit, hw = (width * this.unit) / 2;
+    if (hw <= 0) return;
+    const x0 = Math.max(0, Math.floor(cx - R - hw)), x1 = Math.min(this.w - 1, Math.ceil(cx + R + hw));
+    const y0 = Math.max(0, Math.floor(cy - R - hw)), y1 = Math.min(this.h - 1, Math.ceil(cy + R + hw));
+    const ihw = 1 / hw;
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const k = 1 - Math.abs(Math.sqrt(dx * dx + dy * dy) - R) * ihw;
+        if (k <= 0) continue;
+        const v = soft > 0 ? smoothstep(0, soft, k) : 1;
+        this.putPx(px, py, col, v * alpha, additive);
+      }
+    }
+  }
+
+  /**
+   * 胶囊线段：width 为线宽；tail > 0 时沿起点→终点方向渐隐（拖尾）
+   * 返回线段长度（单位坐标），便于调用方做粒子拉伸
+   */
+  line(x0, y0, x1, y1, width, col, alpha = 1, additive = false, tail = 0, soft = 0.5) {
+    col = rgb(col);
+    const ax = this.X(x0), ay = this.Y(y0), bx = this.X(x1), by = this.Y(y1);
+    const hw = (width * this.unit) / 2;
+    if (hw <= 0) return;
+    const pad = hw + 1;
+    const minX = Math.max(0, Math.floor(Math.min(ax, bx) - pad)), maxX = Math.min(this.w - 1, Math.ceil(Math.max(ax, bx) + pad));
+    const minY = Math.max(0, Math.floor(Math.min(ay, by) - pad)), maxY = Math.min(this.h - 1, Math.ceil(Math.max(ay, by) + pad));
+    const seg = [0, 0], ihw = 1 / hw;
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        sdSegment(px + 0.5, py + 0.5, ax, ay, bx, by, seg);
+        const k = 1 - seg[0] * ihw;
+        if (k <= 0) continue;
+        const v = soft > 0 ? smoothstep(0, soft, k) : 1;
+        const a = v * alpha * (tail > 0 ? 1 - tail * seg[1] : 1);
+        this.putPx(px, py, col, a, additive);
+      }
+    }
+  }
+
+  /** 轴对齐矩形（x,y 为中心，w,h 为尺寸） */
+  rect(x, y, w, h, col, alpha = 1, additive = false) {
+    col = rgb(col);
+    const x0 = Math.max(0, Math.floor(this.X(x - w / 2))), x1 = Math.min(this.w - 1, Math.ceil(this.X(x + w / 2)) - 1);
+    const y0 = Math.max(0, Math.floor(this.Y(y - h / 2))), y1 = Math.min(this.h - 1, Math.ceil(this.Y(y + h / 2)) - 1);
+    for (let py = y0; py <= y1; py++) {
+      for (let px = x0; px <= x1; px++) this.putPx(px, py, col, alpha, additive);
+    }
+  }
+
+  /** 十字星芒（闪光 / 星光），size 为芒长，thin 为芒宽比例（低分辨率下保证至少约 2 像素宽） */
+  glint(x, y, size, col, alpha = 1, rot = 0, thin = 0.1) {
+    col = rgb(col);
+    const cx = this.X(x), cy = this.Y(y), S = size * this.unit;
+    if (S <= 0) return;
+    const c = Math.cos(rot), sn = Math.sin(rot);
+    const hw = Math.max(S * thin, 1.25), ih = 1 / hw, is = 1 / S;
+    const x0 = Math.max(0, Math.floor(cx - S)), x1 = Math.min(this.w - 1, Math.ceil(cx + S));
+    const y0 = Math.max(0, Math.floor(cy - S)), y1 = Math.min(this.h - 1, Math.ceil(cy + S));
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const up = Math.abs(dx * c + dy * sn), vp = Math.abs(dy * c - dx * sn);
+        const u = up * is, v = vp * is;
+        if (u >= 1 && v >= 1) continue;
+        let k = 0;
+        if (u < 1) {
+          const ac = 1 - vp * ih;
+          if (ac > 0) k = Math.pow(1 - u, 1.5) * smoothstep(0, 0.6, ac);
+        }
+        if (v < 1) {
+          const ac = 1 - up * ih;
+          if (ac > 0) {
+            const kk = Math.pow(1 - v, 1.5) * smoothstep(0, 0.6, ac);
+            if (kk > k) k = kk;
+          }
+        }
+        if (k > 0) this.addPx(px, py, col[0], col[1], col[2], k * alpha);
+      }
+    }
+  }
+
+  /** 圆弧：a0→a1 为弧度（屏幕坐标，顺时针为正），soft 为环内柔化比例 */
+  arc(x, y, radius, width, a0, a1, col, alpha = 1, soft = 0.6, additive = true) {
+    col = rgb(col);
+    const cx = this.X(x), cy = this.Y(y), R = radius * this.unit, hw = (width * this.unit) / 2;
+    if (hw <= 0) return;
+    const x0 = Math.max(0, Math.floor(cx - R - hw)), x1 = Math.min(this.w - 1, Math.ceil(cx + R + hw));
+    const y0 = Math.max(0, Math.floor(cy - R - hw)), y1 = Math.min(this.h - 1, Math.ceil(cy + R + hw));
+    const span = a1 - a0, ihw = 1 / hw, TWO_PI = Math.PI * 2;
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const k = 1 - Math.abs(Math.sqrt(dx * dx + dy * dy) - R) * ihw;
+        if (k <= 0) continue;
+        let da = (Math.atan2(dy, dx) - a0) % TWO_PI;
+        if (da < 0) da += TWO_PI;
+        if (da > span) continue;
+        const v = soft > 0 ? smoothstep(0, soft, k) : 1;
+        this.putPx(px, py, col, v * alpha, additive);
+      }
+    }
+  }
+
+  /**
+   * 烟团 / 云块：边缘被噪声打毛的圆团，用来做烟、尘、爆炸团块
+   *   rough 边缘起伏程度（0 = 正圆），seed 形状种子，soft 边缘柔化比例
+   */
+  puff(x, y, radius, col, alpha = 1, rough = 0.35, seed = 0, soft = 0.25, additive = false) {
+    col = rgb(col);
+    const cx = this.X(x), cy = this.Y(y), R = radius * this.unit;
+    if (R <= 0) return;
+    const x0 = Math.max(0, Math.floor(cx - R * (1 + rough))), x1 = Math.min(this.w - 1, Math.ceil(cx + R * (1 + rough)));
+    const y0 = Math.max(0, Math.floor(cy - R * (1 + rough))), y1 = Math.min(this.h - 1, Math.ceil(cy + R * (1 + rough)));
+    const ir = 1 / R, inner = 1 - soft;
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const d = Math.sqrt(dx * dx + dy * dy) * ir;
+        if (d >= 1 + rough) continue;
+        let dd = d;
+        if (rough > 0 && d > 0.001) {
+          const a = Math.atan2(dy, dx);
+          dd = d / (1 + rough * (noise3(Math.cos(a) * 1.6 + seed * 7.31, Math.sin(a) * 1.6 + seed * 3.17, seed * 1.7) * 2 - 1));
+        }
+        if (dd >= 1) continue;
+        const v = soft > 0 && dd > inner ? smoothstep(1, inner, dd) : 1;
+        this.putPx(px, py, col, v * alpha, additive);
+      }
+    }
+  }
+
+  // ---------- 标量场 ----------
+
+  /** 取得（必要时创建）标量场 Float32Array，下标为 py * w + px */
+  field() {
+    if (!this.heat) this.heat = new Float32Array(this.w * this.h);
+    return this.heat;
+  }
+
+  /** 像素级累加标量场 */
+  heatPx(px, py, k) {
+    if (px < 0 || py < 0 || px >= this.w || py >= this.h) return;
+    this.field()[py * this.w + px] += k;
+  }
+
+  /** 向标量场累加一个径向衰减的量 */
+  heatGlow(x, y, radius, amount, power = 2) {
+    const H = this.field();
+    const cx = this.X(x), cy = this.Y(y), R = radius * this.unit;
+    if (R <= 0) return;
+    const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(this.w - 1, Math.ceil(cx + R));
+    const y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(this.h - 1, Math.ceil(cy + R));
+    const ir = 1 / R;
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const d = Math.sqrt(dx * dx + dy * dy) * ir;
+        if (d >= 1) continue;
+        H[py * this.w + px] += amount * Math.pow(1 - d, power);
+      }
+    }
+  }
+
+  /** 把热度场按色带映射成颜色：rampFn(heat) → [r,g,b,a] */
+  emit(rampFn, additive = false, gain = 1) {
+    const H = this.heat;
+    if (!H) return;
+    const col = [0, 0, 0, 0], w = this.w, h = this.h;
+    for (let py = 0; py < h; py++) {
+      for (let px = 0; px < w; px++) {
+        const v = H[py * w + px];
+        if (v <= 0.004) continue;
+        rampFn(v * gain, col);
+        this.putPx(px, py, col, col[3], additive);
+      }
+    }
+  }
+
+  // ---------- 遍历 ----------
+
+  /** 遍历全部像素：fn(x, y, px, py)，x/y 为像素中心的单位坐标 */
+  each(fn) {
+    const w = this.w, h = this.h, iu = 1 / this.unit;
+    for (let py = 0; py < h; py++) {
+      const y = (py + 0.5 - this.cy) * iu;
+      for (let px = 0; px < w; px++) {
+        fn((px + 0.5 - this.cx) * iu, y, px, py);
+      }
+    }
+  }
+
+  /** 遍历以 (x,y) 为中心、半径 r 的包围盒内的像素 */
+  eachIn(x, y, r, fn) {
+    const cx = this.X(x), cy = this.Y(y), R = r * this.unit, iu = 1 / this.unit;
+    const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(this.w - 1, Math.ceil(cx + R));
+    const y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(this.h - 1, Math.ceil(cy + R));
+    for (let py = y0; py <= y1; py++) {
+      const yy = (py + 0.5 - this.cy) * iu;
+      for (let px = x0; px <= x1; px++) fn((px + 0.5 - this.cx) * iu, yy, px, py);
+    }
+  }
+
+  // ---------- 后期 ----------
+
+  /** 泛光：把模糊后的画面按 strength 叠回自身 */
+  bloom(radius, strength) {
+    const r = Math.max(1, Math.round(radius));
+    const { w, h, data } = this;
+    const n = w * h * 4;
+    if (!this._b1) { this._b1 = new Float32Array(n); this._b2 = new Float32Array(n); }
+    boxH(data, this._b1, w, h, r);
+    boxV(this._b1, this._b2, w, h, r);
+    boxH(this._b2, this._b1, w, h, r);
+    boxV(this._b1, this._b2, w, h, r);
+    const b = this._b2;
+    for (let i = 0; i < n; i++) data[i] += b[i] * strength;
+  }
+}
+
+function boxH(src, dst, w, h, r) {
+  const k = 1 / (r + r + 1);
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let c = 0; c < 4; c++) {
+      let acc = 0;
+      const base = row + c;
+      for (let i = -r; i <= r; i++) acc += src[base + Math.min(w - 1, Math.max(0, i)) * 4];
+      for (let x = 0; x < w; x++) {
+        dst[base + x * 4] = acc * k;
+        acc += src[base + Math.min(w - 1, x + r + 1) * 4] - src[base + Math.max(0, x - r) * 4];
+      }
+    }
+  }
+}
+
+function boxV(src, dst, w, h, r) {
+  const k = 1 / (r + r + 1), stride = w * 4;
+  for (let x = 0; x < w; x++) {
+    const base = x * 4;
+    for (let c = 0; c < 4; c++) {
+      let acc = 0;
+      for (let i = -r; i <= r; i++) acc += src[base + Math.min(h - 1, Math.max(0, i)) * stride + c];
+      for (let y = 0; y < h; y++) {
+        dst[base + y * stride + c] = acc * k;
+        acc += src[base + Math.min(h - 1, y + r + 1) * stride + c] - src[base + Math.max(0, y - r) * stride + c];
+      }
+    }
+  }
+}
+
+/**
+ * 浮点缓冲 → 8 位 RGBA（直通 alpha，可直接写入 ImageData 或编码 PNG）
+ *   levels : 颜色与透明度的量化级数（越少越"像素风"）
+ *   dither : 0..1，量化时使用 4x4 Bayer 有序抖动的强度
+ */
+export function toRGBA8(s, post, out) {
+  const { w, h, data } = s;
+  const L = Math.max(2, post.levels | 0);
+  const lm = L - 1, inv = 255 / lm, dith = post.dither || 0;
+  const AL = Math.max(2, (post.alphaLevels | 0) || L);
+  const alm = AL - 1, ainv = 255 / alm;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let a = data[i + 3];
+      if (!(a > 0.004)) { out[i] = out[i + 1] = out[i + 2] = out[i + 3] = 0; continue; }
+      if (a > 1) a = 1;
+      const ia = 1 / a;
+      const b = (bayer(x, y) - 0.5) * dith;
+      for (let c = 0; c < 3; c++) {
+        let v = data[i + c] * ia;
+        v = v < 0 ? 0 : v > 1 ? 1 : v;
+        let k = Math.floor(v * lm + 0.5 + b);
+        k = k < 0 ? 0 : k > lm ? lm : k;
+        out[i + c] = (k * inv + 0.5) | 0;
+      }
+      let ka = Math.floor(a * alm + 0.5 + b);
+      ka = ka < 0 ? 0 : ka > alm ? alm : ka;
+      out[i + 3] = (ka * ainv + 0.5) | 0;
+    }
+  }
+  return out;
+}

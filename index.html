@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c0e13">
+  <title>特效实验室 · Effect Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/lab.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <b>特效实验室</b>
+    </div>
+    <div class="search">
+      <input id="search" type="search" placeholder="搜索特效…" autocomplete="off" aria-label="搜索特效">
+    </div>
+    <div class="count mono" id="count"></div>
+  </header>
+
+  <nav class="cat-bar" id="cat-bar" aria-label="特效分类"></nav>
+
+  <main class="list" id="list"></main>
+
+  <!-- 大屏预览弹窗：预览 + 调参 + 导出 -->
+  <div class="modal hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="fx-title">
+    <div class="modal-card">
+      <header class="modal-head">
+        <div class="titles">
+          <h1 id="fx-title">—</h1>
+          <p id="fx-desc"></p>
+        </div>
+        <div class="chips" id="fx-chips"></div>
+        <button class="btn icon close" id="btn-close" title="关闭（Esc）" aria-label="关闭">×</button>
+      </header>
+
+      <div class="modal-body">
+        <section class="stage">
+          <div class="canvas-wrap bg-grid" id="canvas-wrap">
+            <canvas id="preview"></canvas>
+            <div class="hint" id="hint"></div>
+          </div>
+
+          <div class="transport">
+            <button class="btn icon" id="btn-play" data-state="pause" title="播放 / 暂停（空格）" aria-label="播放或暂停"></button>
+            <button class="btn icon" id="btn-prev" title="上一帧（←）" aria-label="上一帧">◀</button>
+            <button class="btn icon" id="btn-next" title="下一帧（→）" aria-label="下一帧">▶</button>
+            <input id="scrub" type="range" min="0" max="1" value="0" step="1" aria-label="当前帧">
+            <span class="mono" id="frame-label">0 / 0</span>
+            <label class="check" title="播到末帧后从头再来"><input type="checkbox" id="chk-loop" checked> 循环</label>
+            <span class="spacer"></span>
+            <div class="seg small" id="bg-switch" role="group" aria-label="背景">
+              <button data-bg="grid" class="on" title="透明网格">网格</button>
+              <button data-bg="dark" title="纯深色">深色</button>
+              <button data-bg="ground" title="游戏地面">地面</button>
+              <button data-bg="light" title="浅色（检查暗色特效）">浅色</button>
+            </div>
+            <div class="seg small" id="blend-switch" role="group" aria-label="混合">
+              <button data-blend="normal" class="on" title="普通 alpha 混合">正常</button>
+              <button data-blend="add" title="加色混合（发光）">加色</button>
+            </div>
+          </div>
+
+          <div class="export-bar">
+            <button class="btn primary" id="btn-export" title="导出横向逐帧 PNG 图集">导出 PNG 图集</button>
+            <button class="btn small" id="btn-export-frame" title="只导出当前这一帧">当前帧</button>
+            <button class="btn small" id="btn-export-json" title="导出尺寸、帧数、帧率等元数据">JSON</button>
+            <button class="btn small" id="btn-export-all" title="依次导出当前分类下所有特效的图集">批量导出本分类</button>
+            <span class="mono dim" id="sheet-info"></span>
+          </div>
+
+          <div class="sheet-scroll" id="sheet-scroll">
+            <div class="sheet-inner" id="sheet-inner">
+              <canvas id="sheet"></canvas>
+              <div class="sheet-cursor" id="sheet-cursor"></div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel">
+          <section class="panel-sec">
+            <div class="panel-head">
+              <h2>参数</h2>
+              <div class="panel-actions">
+                <button class="btn small" id="btn-random" title="随机当前特效的颜色与参数">随机</button>
+                <button class="btn small" id="btn-reset" title="恢复当前特效的默认参数">重置</button>
+              </div>
+            </div>
+            <div id="fx-params" class="controls"></div>
+          </section>
+
+          <details class="panel-sec fold" id="fold-more">
+            <summary><span>更多参数</span><small class="mono" id="more-count"></small></summary>
+            <div id="fx-more" class="controls"></div>
+          </details>
+
+          <details class="panel-sec fold" id="fold-adv">
+            <summary><span>高级参数</span><small class="mono" id="adv-summary"></small></summary>
+            <div id="adv-params" class="controls"></div>
+          </details>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="src/web/app.js"></script>
+</body>
+</html>

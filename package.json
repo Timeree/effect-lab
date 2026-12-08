@@ -1,0 +1,16 @@
+{
+  "name": "effect-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "特效实验室：代码生成的 2D 俯视像素特效库 + 网页预览与图集导出，可打包为单文件静态页",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node tools/check.mjs",
+    "sheets": "node tools/render-sheets.mjs",
+    "build": "node tools/build-standalone.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
