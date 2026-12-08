@@ -27,7 +27,7 @@ export const ADVANCED_SCHEMA = [
   { key: 'seed', label: '种子', type: 'int', min: 0, max: 99999, step: 1, hint: '相同种子逐帧可复现' },
   { key: 'size', label: '尺寸', type: 'range', min: 16, max: 256, step: 8, hint: '单帧长边像素数' },
   { key: 'zoom', label: '缩放', type: 'range', min: 0.25, max: 2, step: 0.05, hint: '特效在画面中的大小' },
-  { key: 'frames', label: '帧数', type: 'int', min: 2, max: 120, step: 1, hint: '一个循环的帧数，越多越流畅（总时长不变）' },
+  { key: 'frames', label: '帧数', type: 'int', min: 2, max: 30, step: 1, hint: '一个循环的帧数，越多越流畅（总时长不变）' },
   { key: 'speed', label: '速度', type: 'range', min: 0.25, max: 4, step: 0.05, hint: '播放速度倍率' },
   { key: 'repeat', label: '重复', type: 'int', min: 1, max: 8, step: 1, hint: '导出图集中循环的次数' },
   { key: 'loop', label: '循环', type: 'bool', hint: '首尾是否无缝衔接' },
