@@ -22,7 +22,6 @@ import gid060 from './gid060.js'; // GID-060 熔岩涌动
 
 // —— 61–68 状态 / 反馈 ——
 import gid061 from './gid061.js'; // GID-061 中毒
-import gid062 from './gid062.js'; // GID-062 燃烧
 import gid063 from './gid063.js'; // GID-063 冻结
 import gid064 from './gid064.js'; // GID-064 隐身
 import gid065 from './gid065.js'; // GID-065 眩晕
@@ -47,7 +46,7 @@ import gid078 from './gid078.js'; // GID-078 环幕弹雨
 export default [
   gid041, gid042, gid043, gid044,
   gid053, gid054, gid055, gid056, gid057, gid058, gid059, gid060,
-  gid061, gid062, gid063, gid064, gid065, gid066, gid067, gid068,
+  gid061, gid063, gid064, gid065, gid066, gid067, gid068,
   gid069, gid070, gid071, gid072, gid073, gid074, gid075, gid076,
   gid077, gid078,
 ];
