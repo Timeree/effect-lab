@@ -45,7 +45,7 @@ const el = {
   modal: $('#modal'), title: $('#fx-title'), desc: $('#fx-desc'), chips: $('#fx-chips'),
   wrap: $('#canvas-wrap'), canvas: $('#preview'), hint: $('#hint'),
   play: $('#btn-play'), prev: $('#btn-prev'), next: $('#btn-next'), scrub: $('#scrub'), frameLabel: $('#frame-label'), loop: $('#chk-loop'),
-  sheetInfo: $('#sheet-info'),
+  sheetInfo: $('#sheet-info'), quickParams: $('#quick-params'),
   fxParams: $('#fx-params'), fxMore: $('#fx-more'), advParams: $('#adv-params'),
   foldMore: $('#fold-more'), moreCount: $('#more-count'), advSummary: $('#adv-summary'),
 };
@@ -56,7 +56,12 @@ const sheet = new SheetView($('#sheet-scroll'), $('#sheet-inner'), $('#sheet'), 
   (info) => { el.sheetInfo.textContent = info || ''; });
 const list = new EffectList(el.list, paramsOf, open);
 
-let fxControls = null, moreControls = null, advControls = null;
+let fxControls = null, moreControls = null, advControls = null, quickControls = null;
+
+// 尺寸 / 帧数提到导出按钮上方,其余高级参数留在右侧折叠里
+const QUICK_ADV_KEYS = ['size', 'frames'];
+const quickAdvSchema = ADVANCED_SCHEMA.filter((f) => QUICK_ADV_KEYS.includes(f.key));
+const advSchema = ADVANCED_SCHEMA.filter((f) => !QUICK_ADV_KEYS.includes(f.key));
 
 // ---------- 列表页 ----------
 function renderCats() {
@@ -143,7 +148,8 @@ function select(def) {
   const { primary, more } = splitSchema(def.schema);
   fxControls = buildControls(el.fxParams, primary, p, onParam);
   moreControls = buildControls(el.fxMore, more, p, onParam);
-  advControls = buildControls(el.advParams, ADVANCED_SCHEMA, p, onParam);
+  quickControls = buildControls(el.quickParams, quickAdvSchema, p, onParam);
+  advControls = buildControls(el.advParams, advSchema, p, onParam);
   el.foldMore.classList.toggle('hidden', more.length === 0);
   el.moreCount.textContent = more.length ? `${more.length} 项` : '';
   updateChips();
@@ -254,6 +260,8 @@ function randomize() {
   player.configure(p);
   for (const f of def.schema) { fxControls.set(f.key, p[f.key]); moreControls.set(f.key, p[f.key]); }
   advControls.set('seed', p.seed);
+  quickControls.set('size', p.size);
+  quickControls.set('frames', p.frames);
   updateChips();
   updateAdvSummary(p);
   sheet.set(def, p);

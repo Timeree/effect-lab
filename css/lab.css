@@ -304,6 +304,8 @@ h1, h2, p { margin: 0; }
 #frame-label { min-width: 70px; text-align: right; color: var(--dim); font-size: 12px; }
 
 .export-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+.quick-params { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; flex: none; }
+.quick-params .ctl { flex: 1; min-width: 180px; grid-template-columns: 42px minmax(0, 1fr) 62px; min-height: 24px; }
 .export-bar .mono { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 .sheet-scroll { flex: none; overflow-x: auto; overflow-y: hidden; }
