@@ -22,7 +22,6 @@ import stun from './stun.js';
 import selected from './selected.js';
 import telegraph from './telegraph.js';
 import manifest from './manifest.js';
-import dashtrail from './dashtrail.js';
 import bullettime from './bullettime.js';
 
-export default [sparks, smoke, ember, electric, scan, dust, thrust, pickup, fire, splash, singularity, stardust, waterjet, tornado, windblade, poisoncloud, poisoned, frozen, stealth, stun, selected, telegraph, manifest, dashtrail, bullettime];
+export default [sparks, smoke, ember, electric, scan, dust, thrust, pickup, fire, splash, singularity, stardust, waterjet, tornado, windblade, poisoncloud, poisoned, frozen, stealth, stun, selected, telegraph, manifest, bullettime];
