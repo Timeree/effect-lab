@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp } from '../../core/index.js';
 
 // 霜冻炮弹：弹头朝上，棱面冰晶弹体，向下拖出寒气与碎裂冰屑
 export default defineEffect({
-  id: 'exp.105',
-  name: 'GID-105 霜冻炮弹',
-  category: 'experimental',
+  id: 'projectile.frostshell',
+  name: '霜冻炮弹',
+  category: 'projectile',
   desc: '弹头朝上的棱面冰晶炮弹，向下拖出寒气与碎裂冰屑，冷光闪烁',
   loop: true,
   fps: 14,

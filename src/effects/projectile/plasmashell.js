@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp, boltPath, drawBolt } from '../../
 
 // 等离子炮弹：弹头朝上，翻涌的等离子弹体缠绕电弧，向下甩出高热尾焰
 export default defineEffect({
-  id: 'exp.102',
-  name: 'GID-102 等离子炮弹',
-  category: 'experimental',
+  id: 'projectile.plasmashell',
+  name: '等离子炮弹',
+  category: 'projectile',
   desc: '弹头朝上的等离子炮弹，弹体翻涌缠绕电弧，向下甩出高热尾焰',
   loop: true,
   fps: 14,

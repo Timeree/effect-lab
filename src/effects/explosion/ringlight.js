@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp, ease } from '../../core/index.js'
 
 // 环形光爆：多重光环向外炸开，环缘带放射光刺与飞散光屑
 export default defineEffect({
-  id: 'exp.110',
-  name: 'GID-110 环形光爆',
-  category: 'experimental',
+  id: 'explosion.ringlight',
+  name: '环形光爆',
+  category: 'explosion',
   desc: '多重光环向外炸开，环缘带放射光刺与飞散光屑',
   loop: false,
   fps: 18,

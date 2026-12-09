@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp } from '../../core/index.js';
 
 // 奇点炮弹：弹头朝上，黑核 + 光子环，向下拖出紫色时空撕裂
 export default defineEffect({
-  id: 'exp.104',
-  name: 'GID-104 奇点炮弹',
-  category: 'experimental',
+  id: 'projectile.singularityshell',
+  name: '奇点炮弹',
+  category: 'projectile',
   desc: '弹头朝上的微黑洞炮弹：亮光子环、被吸入的碎屑与向下的紫色时空拖尾',
   loop: true,
   fps: 14,

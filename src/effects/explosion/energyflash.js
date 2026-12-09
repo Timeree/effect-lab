@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, eachParticle, mix, clamp, smoothstep, ease } 
 
 // 能量爆闪：一点骤然炸开成刺目白光与放射光针，火星四射后快速收敛
 export default defineEffect({
-  id: 'exp.109',
-  name: 'GID-109 能量爆闪',
-  category: 'experimental',
+  id: 'explosion.energyflash',
+  name: '能量爆闪',
+  category: 'explosion',
   desc: '一点骤然炸开成刺目白光与放射光针，火星四射后快速收敛',
   loop: false,
   fps: 20,

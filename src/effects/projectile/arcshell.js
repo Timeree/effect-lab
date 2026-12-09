@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp, boltPath, drawBolt } from '../../
 
 // 电弧炮弹：弹头朝上，电浆弹体被高频电弧包裹，尾部向下甩出电离束
 export default defineEffect({
-  id: 'exp.103',
-  name: 'GID-103 电弧炮弹',
-  category: 'experimental',
+  id: 'projectile.arcshell',
+  name: '电弧炮弹',
+  category: 'projectile',
   desc: '弹头朝上、被高频电弧包裹的电浆炮弹，尾部向下甩出噼啪电离束',
   loop: true,
   fps: 16,

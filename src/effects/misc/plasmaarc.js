@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp, boltPath, drawBolt } from '../../
 
 // 等离子电弧：两端电极之间持续放电，多股弧束扭动、等离子辉光与飞溅火花
 export default defineEffect({
-  id: 'exp.107',
-  name: 'GID-107 等离子电弧',
-  category: 'experimental',
+  id: 'misc.plasmaarc',
+  name: '等离子电弧',
+  category: 'misc',
   desc: '两端电极之间持续放电的多股等离子弧束，伴随辉光与飞溅火花',
   loop: true,
   fps: 18,

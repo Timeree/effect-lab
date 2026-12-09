@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp, boltPath, drawBolt, ease, smooths
 
 // 链式电弧：电弧在数个节点间逐段跳跃炸开，随后迅速消散
 export default defineEffect({
-  id: 'exp.108',
-  name: 'GID-108 链式电弧',
-  category: 'experimental',
+  id: 'misc.chainarc',
+  name: '链式电弧',
+  category: 'misc',
   desc: '电弧在数个节点之间逐段跳跃炸开，伴随节点爆闪与飞溅火花',
   loop: false,
   fps: 18,

@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp } from '../../core/index.js';
 
 // 能量炮弹：弹头朝上、居中悬停，炽亮尾焰向下拖曳，沿途洒落光屑
 export default defineEffect({
-  id: 'exp.101',
-  name: 'GID-101 能量炮弹',
-  category: 'experimental',
+  id: 'projectile.energyshell',
+  name: '能量炮弹',
+  category: 'projectile',
   desc: '弹头朝上的能量炮弹，炽亮尾焰向下拖曳，沿途洒落光屑',
   loop: true,
   fps: 14,

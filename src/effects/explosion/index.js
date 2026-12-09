@@ -12,5 +12,7 @@ import multiburst from './multiburst.js';
 import sympathy from './sympathy.js';
 import magma from './magma.js';
 import annihilation from './annihilation.js';
+import energyFlash from './energyflash.js';
+import ringLight from './ringlight.js';
 
-export default [fire, plasma, energy, debris, chain, pixel, smoke, ground, crater, supernova, multiburst, sympathy, magma, annihilation];
+export default [fire, plasma, energy, debris, chain, pixel, smoke, ground, crater, supernova, multiburst, sympathy, magma, annihilation, energyFlash, ringLight];

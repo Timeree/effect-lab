@@ -2,9 +2,9 @@ import { defineEffect, TAU, spawn, mix, clamp } from '../../core/index.js';
 
 // 追踪炮弹：弹头朝上，推进器向下喷火，前方锁定准星旋转，弹道轻微蛇形
 export default defineEffect({
-  id: 'exp.106',
-  name: 'GID-106 追踪炮弹',
-  category: 'experimental',
+  id: 'projectile.homingshell',
+  name: '追踪炮弹',
+  category: 'projectile',
   desc: '弹头朝上的追踪炮弹：推进器向下喷火，前方锁定准星旋转，弹道轻微蛇形',
   loop: true,
   fps: 14,

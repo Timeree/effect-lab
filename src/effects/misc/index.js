@@ -23,5 +23,7 @@ import selected from './selected.js';
 import telegraph from './telegraph.js';
 import manifest from './manifest.js';
 import bullettime from './bullettime.js';
+import plasmaArc from './plasmaarc.js';
+import chainArc from './chainarc.js';
 
-export default [sparks, smoke, ember, electric, scan, dust, thrust, pickup, fire, splash, singularity, stardust, waterjet, tornado, windblade, poisoncloud, poisoned, frozen, stealth, stun, selected, telegraph, manifest, bullettime];
+export default [sparks, smoke, ember, electric, scan, dust, thrust, pickup, fire, splash, singularity, stardust, waterjet, tornado, windblade, poisoncloud, poisoned, frozen, stealth, stun, selected, telegraph, manifest, bullettime, plasmaArc, chainArc];
