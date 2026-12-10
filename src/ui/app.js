@@ -25,6 +25,7 @@ if (state.category !== 'all' && state.category !== 'fav' && !CATEGORY_MAP.has(st
 state.bg = state.bg || 'grid';
 state.blend = state.blend || 'normal';
 state.loopPlayback = state.loopPlayback !== false;
+state.motion = state.motion !== false;
 if (!byId.has(state.effectId)) state.effectId = effects[0] ? effects[0].id : null;
 
 const favSet = new Set(state.favs);
@@ -50,6 +51,7 @@ function paramsOf(id) {
 // ---------- 元素 ----------
 const el = {
   search: $('#search'), searchClear: $('#search-clear'), count: $('#count'), catBar: $('#cat-bar'), list: $('#list'),
+  motion: $('#btn-motion'),
   modal: $('#modal'), title: $('#fx-title'), desc: $('#fx-desc'), chips: $('#fx-chips'),
   eyebrow: $('#fx-eyebrow'),
   fav: $('#btn-fav'), wrap: $('#canvas-wrap'), canvas: $('#preview'), hint: $('#hint'),
@@ -71,6 +73,24 @@ const list = new EffectList(el.list, {
   isFav,
   onFav: toggleFav,
 });
+
+list.setMotion(state.motion);
+
+function syncMotion() {
+  const on = state.motion !== false;
+  el.motion.setAttribute('aria-pressed', on ? 'true' : 'false');
+  el.motion.title = on ? '暂停列表动效（M）' : '恢复列表动效（M）';
+  el.motion.querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
+}
+function toggleMotion() {
+  state.motion = state.motion === false;
+  save();
+  syncMotion();
+  list.setMotion(state.motion);
+  toast(state.motion ? '列表动效已开启' : '列表动效已关闭 · 只显示静态帧', 1500);
+}
+el.motion.addEventListener('click', () => toggleMotion());
+syncMotion();
 
 let fxControls = null, moreControls = null, advControls = null, quickControls = null;
 
@@ -470,6 +490,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (e.key === '/') { e.preventDefault(); el.search.focus(); }
     else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); shuffle(); }
+    else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); toggleMotion(); }
     return;
   }
 

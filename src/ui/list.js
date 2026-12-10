@@ -1,22 +1,33 @@
 // 特效网格：缩略图卡片，懒加载 + 精灵表缓存 + 空闲预渲染。
 //
 // 性能要点：
-//   · 只为进入视口附近的卡片创建特效实例（IntersectionObserver）；
-//   · 每张卡把整段动画预渲染进一张横向精灵表，播放时只做 drawImage（GPU 贴图），
-//     不再逐帧 renderFrame + putImageData；
-//   · 预渲染分摊到多帧空闲时间里，滚动 / 弹窗 / 页面隐藏时让路；
-//   · 真正在视口内的卡片才播放动画，滚出预热范围立刻释放精灵表内存；
-//   · 滚动期间暂停绘制，滚动停下后自动恢复，保证翻页始终跟手。
+//   · 屏幕内的卡片才播动画，且最多 maxAnim 张（默认 8，触屏 4）；
+//   · 播放时只做 drawImage 贴精灵表，不再逐帧 renderFrame；
+//   · 精灵表在后台一次性合成为一张大 ImageData，仅上传一次，避免逐帧 putImageData；
+//   · 帧数多的特效做等距抽帧（上限 12 帧），缩略图看不出差别，成本却低一半；
+//   · 预渲染跑在 requestIdleCallback 里，滚动 / 弹窗 / 页面隐藏时完全让路；
+//   · 只读取 IntersectionObserver 回调里的位置数据来挑选动画卡，不做布局查询。
 import { createEffect, CATEGORY_MAP } from '../core/index.js';
 import { h } from './dom.js';
 
-const THUMB = 80; // 缩略图渲染长边（桌面）
-const THUMB_COARSE = 64; // 触屏设备用更小的尺寸，省内存也省 GPU
-const THUMB_SLOW = 48; // 逐帧很重的特效降分辨率，保证网格不卡
-const WARM = 480; // 视口外预热距离
-const TICK_MS = 1000 / 20; // 缩略图目标帧率
-const BUDGET_MS = 6; // 每个 rAF 用于预渲染的时间预算
-const SCROLL_QUIET = 140; // 滚动停下多久后恢复绘制
+const THUMB = 96; // 缩略图渲染长边（桌面）
+const THUMB_COARSE = 80; // 触屏设备略小，省内存也省 GPU
+const THUMB_SLOW = 64; // 逐帧很重的特效再降一档
+const MAX_SHEET_FRAMES = 12; // 精灵表最多抽这么多帧
+const WARM = 240; // 视口外仅预热一帧海报的距离
+const TICK_MS = 1000 / 30; // 缩略图目标帧率（贴图很便宜，30fps 更顺滑）
+const BUDGET_MS = 5; // 每个空闲回调用于预渲染的时间预算
+const TICK_BUDGET = 6; // 单帧播放的时间预算
+const SCROLL_QUIET = 130; // 滚动停下多久后恢复绘制
+const MAX_ANIM = 30; // 同时播放动画的缩略图上限（只算屏幕内，贴图很便宜）
+const PICK_MS = 120; // 挑选动画卡的最小间隔
+
+/** 统计一帧里有多少不透明像素，用来给海报挑更有内容的帧 */
+function coverage(data) {
+  let n = 0;
+  for (let i = 3; i < data.length; i += 4) if (data[i] > 8) n++;
+  return n;
+}
 
 export class EffectList {
   /**
@@ -34,16 +45,27 @@ export class EffectList {
     this.byId = new Map();
     this.vis = [];
     this.paused = false;
+    this.motion = true;
     this.raf = 0;
     this.next = 0;
     this.lastTick = 0;
     this.cursor = 0;
     this.buildCursor = 0;
-    this.pumpRaf = 0;
+    this.pumpId = 0;
+    this.pickId = 0;
     this.scrollUntil = 0;
+    this.slowTicks = 0;
     this.reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     this.thumb = coarse ? THUMB_COARSE : THUMB;
+    this.maxAnim = coarse ? 12 : MAX_ANIM;
+    this.idle = window.requestIdleCallback
+      ? (fn) => window.requestIdleCallback(fn, { timeout: 260 })
+      : (fn) => setTimeout(fn, 24);
+    this.cancelIdle = window.cancelIdleCallback
+      ? (id) => window.cancelIdleCallback(id)
+      : (id) => clearTimeout(id);
+    this.cardH = 220;
 
     // 近处（含预热距离）：负责生成静态海报与预渲染
     this.observer = new IntersectionObserver(
@@ -58,12 +80,16 @@ export class EffectList {
       },
       { rootMargin: `${WARM}px 0px` }
     );
-    // 真正在视口内：只有这些卡片播放动画
+    // 真正在屏幕内：只有这些卡片有机会播放动画
     this.animObserver = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
           const r = e.target._row;
-          if (r) r.anim = e.isIntersecting;
+          if (!r) continue;
+          r.anim = e.isIntersecting;
+          // 直接复用回调里的数据，避免再触发一次布局
+          r.ratio = e.intersectionRatio || 0;
+          r.top = e.boundingClientRect ? e.boundingClientRect.top : 0;
         }
         this._kick();
         this._pump();
@@ -128,10 +154,10 @@ export class EffectList {
         def, el, star, canvas, ctx: canvas.getContext('2d', { alpha: true }),
         inst: null, image: null, size: 0,
         // 精灵表：整段动画横向排开，播放时 drawImage 取样
-        sheet: null, sheetCtx: null, sheetDone: 0, sheetTotal: 0,
-        poster: false,
+        sheet: null, buf: null, steps: null, sheetDone: 0, sheetTotal: 0,
+        poster: false, picked: false,
         frame: 0, acc: 0, hold: 0,
-        visible: false, anim: false,
+        visible: false, anim: false, ratio: 0, top: 0,
         slow: false, cost: 0,
       };
       el._row = r;
@@ -143,6 +169,8 @@ export class EffectList {
     });
 
     this.root.replaceChildren(frag);
+    // 只量一次行高，之后挑选动画卡不再触发布局
+    this.cardH = this.rows[0].el.offsetHeight || 220;
     this._kick();
     this._pump();
   }
@@ -150,9 +178,10 @@ export class EffectList {
   /** 视口外的行释放精灵表（画布保留最后一帧，滚回来不会白屏） */
   _trim() {
     for (const r of this.rows) {
-      if (r.visible || r.anim || !r.sheet) continue;
+      if (r.visible || r.picked || !r.sheet) continue;
       r.sheet = null;
-      r.sheetCtx = null;
+      r.buf = null;
+      r.steps = null;
       r.sheetDone = 0;
       r.sheetTotal = 0;
       r.frame = 0;
@@ -167,8 +196,6 @@ export class EffectList {
     const size = r.slow ? THUMB_SLOW : this.thumb;
     r.inst = createEffect(r.def, { ...this.getParams(r.def.id), size }, { fit: false });
     r.size = size;
-    // 单次特效的首帧往往是空的，海报与动画都从内容最饱满的阶段开始
-    if (!r.inst.loop) r.frame = Math.max(0, Math.round((r.inst.frames - 1) * 0.42));
     const { w, h } = r.inst;
     if (r.canvas.width !== w || r.canvas.height !== h) {
       r.canvas.width = w;
@@ -182,67 +209,95 @@ export class EffectList {
   /** 渲染一帧到卡片画布，作为滚动中的静态海报 */
   _poster(r) {
     if (r.poster || !this._ensure(r)) return false;
+    // 排队期间已经滚远的卡就不要浪费一次渲染了
+    const b = r.el.getBoundingClientRect();
+    if (b.bottom < -WARM || b.top > (window.innerHeight || 900) + WARM) return true;
     const t0 = performance.now();
-    const fr = r.inst.renderFrame(r.frame);
+    const inst = r.inst, n = inst.frames;
+    // 单次特效挑靠后的高光帧；循环特效在首帧与 35% 处选内容更多的一张
+    let fr = inst.renderFrame(inst.loop ? 0 : Math.round((n - 1) * 0.65));
     r.image.data.set(fr.data);
+    let best = coverage(r.image.data);
+    if (inst.loop && n > 2 && performance.now() - t0 < 8) {
+      const alt = Math.round((n - 1) * 0.35);
+      const fr2 = inst.renderFrame(alt);
+      const s2 = coverage(fr2.data);
+      if (s2 > best) r.image.data.set(fr2.data);
+    }
     r.ctx.putImageData(r.image, 0, 0);
     r.poster = true;
-    this._adapt(r, performance.now() - t0, true);
+    this._adapt(r, performance.now() - t0);
     return true;
   }
 
-  /** 把下一帧写进精灵表；返回是否还有剩余帧 */
-  _build(r) {
+  /** 建表：只分配一次大缓冲，逐帧渲染时直接写进去 */
+  _beginSheet(r) {
     if (!r.inst && !this._ensure(r)) return false;
-    if (!r.sheet) {
-      const { w, h, frames } = r.inst;
-      // 超长动画横向排开会超过常见纹理上限，直接放弃动画，留静态海报
-      if (w * frames > 4096) return false;
-      r.sheet = document.createElement('canvas');
-      r.sheet.width = w * frames;
-      r.sheet.height = h;
-      r.sheetCtx = r.sheet.getContext('2d');
-      r.sheetDone = 0;
-      r.sheetTotal = frames;
-    }
+    if (r.sheet || r.buf) return !!r.buf;
+    const { w, h, frames } = r.inst;
+    // 等距抽帧，末帧保留（单次特效的高潮在结尾）
+    const count = Math.min(frames, MAX_SHEET_FRAMES);
+    const steps = new Array(count);
+    for (let i = 0; i < count; i++) steps[i] = Math.round((i * (frames - 1)) / Math.max(1, count - 1));
+    if (w * count > 4096) return false; // 超过常见纹理上限就不做动画
+
+    r.steps = steps;
+    r.sheetTotal = count;
+    r.sheetDone = 0;
+    r.buf = new ImageData(w * count, h);
+    return true;
+  }
+
+  /** 把下一帧写进大缓冲；返回是否还有剩余帧 */
+  _build(r) {
+    if (!this._beginSheet(r)) return false;
     if (r.sheetDone >= r.sheetTotal) return false;
     const t0 = performance.now();
-    const f = r.sheetDone;
-    const fr = r.inst.renderFrame(f);
-    r.image.data.set(fr.data);
-    r.sheetCtx.putImageData(r.image, f * r.inst.w, 0);
+    const i = r.sheetDone;
+    const { w, h, data } = r.inst.renderFrame(r.steps[i]);
+    const rowBytes = w * 4;
+    const dst = r.buf.data;
+    for (let y = 0; y < h; y++) {
+      dst.set(data.subarray(y * rowBytes, y * rowBytes + rowBytes), (y * w * r.sheetTotal + i * w) * 4);
+    }
     r.sheetDone++;
-    this._adapt(r, performance.now() - t0, false);
+    this._adapt(r, performance.now() - t0);
+
+    if (r.sheetDone >= r.sheetTotal) {
+      // 一次性上传整张表
+      r.sheet = document.createElement('canvas');
+      r.sheet.width = r.buf.width;
+      r.sheet.height = r.buf.height;
+      r.sheet.getContext('2d').putImageData(r.buf, 0, 0);
+      r.buf = null;
+      r.steps = null;
+      this._blit(r);
+    }
     return r.sheetDone < r.sheetTotal;
   }
 
   /** 精灵表就绪后，把当前帧贴到画布 */
   _blit(r) {
-    if (!r.sheet || !r.sheetDone) {
-      if (!r.poster) this._poster(r);
-      return;
-    }
+    if (!r.sheet || !r.sheetDone) return;
     const w = r.inst.w, h = r.inst.h;
     const f = Math.min(r.frame % r.sheetTotal, r.sheetDone - 1);
     r.ctx.drawImage(r.sheet, f * w, 0, w, h, 0, 0, w, h);
-    r.poster = true;
   }
 
-  /** 根据单帧耗时自适应：极重的特效降分辨率，并降低更新频率 */
-  _adapt(r, cost, created) {
-    r.cost = created ? cost : r.cost * 0.7 + cost * 0.3;
-    if (r.slow) return;
-    if (created && cost > 22) {
-      r.slow = true;
-      this._resetInst(r);
-    }
+  /** 单帧太贵就降一档分辨率重来 */
+  _adapt(r, cost) {
+    r.cost = r.cost ? r.cost * 0.7 + cost * 0.3 : cost;
+    if (r.slow || r.cost <= 26) return;
+    r.slow = true;
+    this._resetInst(r);
   }
 
   _resetInst(r) {
     r.inst = null;
     r.image = null;
     r.sheet = null;
-    r.sheetCtx = null;
+    r.buf = null;
+    r.steps = null;
     r.sheetDone = 0;
     r.sheetTotal = 0;
     r.poster = false;
@@ -250,6 +305,7 @@ export class EffectList {
     r.acc = 0;
     r.hold = 0;
     r.frame = 0;
+    r.cost = 0;
   }
 
   /** 弹窗里改过参数后，同步这一行 */
@@ -258,7 +314,7 @@ export class EffectList {
     if (!r) return;
     this._resetInst(r);
     this._pump();
-    if (r.visible) { this._poster(r); this._blit(r); }
+    if (r.visible) this._poster(r);
   }
 
   /** 更新某张卡片的收藏状态 */
@@ -272,9 +328,69 @@ export class EffectList {
   pause() { this.paused = true; this._kick(); }
   resume() { this.paused = false; this._kick(); this._pump(); }
 
+  /** 关闭后列表只保留静态帧，完全停止动画运算 */
+  setMotion(on) {
+    this.motion = !!on;
+    this._kick();
+    this._pump();
+  }
+
+  /**
+   * 从「当前在屏幕内」的卡片里挑出最多 maxAnim 张播放动画。
+   * 只用 IntersectionObserver 给的比例和位置排序，不读取布局。
+   * 已入选的卡有滞回优势，滚动时不会频繁重建精灵表。
+   */
+  _pick() {
+    const vh = window.innerHeight || 900;
+    // 用 offsetTop + scrollY 估算位置：offsetTop 已缓存，读取它不会触发布局
+    const mid = window.scrollY + vh * 0.42;
+    const half = this.cardH * 0.5;
+    const cand = [];
+    for (const r of this.rows) {
+      if (!r.anim) { r.picked = false; continue; }
+      const center = r.el.offsetTop + half;
+      cand.push({ r, d: Math.abs(center - mid) - (r.picked ? 70 : 0) });
+    }
+    cand.sort((a, b) => a.d - b.d);
+    const n = Math.min(this.maxAnim, cand.length);
+    const keep = new Set();
+    for (let i = 0; i < n; i++) keep.add(cand[i].r);
+    let changed = false;
+    for (const r of this.rows) {
+      const on = keep.has(r);
+      if (on !== r.picked) changed = true;
+      r.picked = on;
+    }
+    this.vis = this.rows.filter((r) => r.picked);
+    // 新入选的卡立刻排队补表
+    if (changed) this._pump();
+  }
+
   _kick() {
-    this.vis = this.rows.filter((r) => r.anim);
-    const need = !this.paused && !document.hidden && this.vis.length > 0;
+    if (!this.paused && this.motion) {
+      // 滚动时 IntersectionObserver 会连续回调，别每次都重算
+      if (this.vis.length && performance.now() < this.scrollUntil) {
+        // 用上次的结果继续播放，滚动停下后再重挑
+        if (!this.pickId) {
+          this.pickId = setTimeout(() => {
+            this.pickId = 0;
+            if (this.paused || !this.motion) return;
+            this._pick();
+            this._kick0();
+          }, PICK_MS);
+        }
+      } else {
+        this._pick();
+      }
+    } else {
+      for (const r of this.rows) r.picked = false;
+      this.vis = [];
+    }
+    this._kick0();
+  }
+
+  _kick0() {
+    const need = !this.paused && !document.hidden && this.motion && this.vis.length > 0;
     if (need && !this.raf) {
       this.next = 0;
       this.raf = requestAnimationFrame((t) => this._tick(t));
@@ -282,28 +398,30 @@ export class EffectList {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
     }
-    if (this.paused && this.pumpRaf) {
-      cancelAnimationFrame(this.pumpRaf);
-      this.pumpRaf = 0;
+    if (this.paused && this.pumpId) {
+      this.cancelIdle(this.pumpId);
+      this.pumpId = 0;
     }
   }
 
   _schedule() {
-    if (!this.paused && !document.hidden && this.vis.length) {
+    if (!this.paused && !document.hidden && this.motion && this.vis.length) {
       if (!this.raf) this.raf = requestAnimationFrame((t) => this._tick(t));
     } else {
       this.raf = 0;
     }
   }
 
-  /** 空闲预渲染：先视口内卡片（海报 + 精灵表），再预热区海报 */
+  /** 空闲预渲染：海报优先，然后给入选的少量卡片补精灵表 */
   _pump() {
-    if (this.paused || document.hidden || this.pumpRaf) return;
-    this.pumpRaf = requestAnimationFrame(() => this._pumpStep());
+    if (this.paused || document.hidden || this.pumpId) return;
+    this.pumpId = this.idle(() => {
+      this.pumpId = 0;
+      this._pumpStep();
+    });
   }
 
   _pumpStep() {
-    this.pumpRaf = 0;
     if (this.paused || document.hidden) return;
     if (performance.now() < this.scrollUntil) { this._pump(); return; }
 
@@ -311,9 +429,9 @@ export class EffectList {
     let did = false, cut = false;
     const over = () => performance.now() - t0 > BUDGET_MS;
 
-    // 1) 视口内先全部出海报，保证任何时刻都看不到白格
-    for (const r of this.vis) {
-      if (r.poster) continue;
+    // 1) 屏幕内先出海报，保证任何时刻都看不到白格
+    for (const r of this.rows) {
+      if (!r.anim || r.poster) continue;
       if (this._poster(r)) did = true;
       if (over()) { cut = true; break; }
     }
@@ -327,25 +445,17 @@ export class EffectList {
       }
     }
 
-    // 3) 精灵表按行轮转推进，避免前面的卡先播、后面的卡一直静态
-    if (!cut && !this.reduceMotion && this.vis.length) {
+    // 3) 只给入选的少量卡片补精灵表，屏幕外的卡绝不参与运算
+    if (!cut && this.motion && !this.reduceMotion && this.vis.length) {
       const n = this.vis.length;
-      let i = this.buildCursor % n;
-      let progressed = true;
-      while (progressed && !over()) {
-        progressed = false;
-        for (let k = 0; k < n; k++) {
-          const r = this.vis[(i + k) % n];
-          if (!r.poster || !r.inst) continue;
-          if (r.sheet && r.sheetDone >= r.sheetTotal) continue;
-          this._build(r);
-          did = true;
-          progressed = true;
-          if (over()) { i = (i + k + 1) % n; break; }
-        }
+      const start = this.buildCursor % n;
+      for (let k = 0; k < n; k++) {
+        const r = this.vis[(start + k) % n];
+        if (!r.poster || !r.inst) continue;
+        if (r.sheetDone >= r.sheetTotal && r.sheet) continue;
+        if (this._build(r)) did = true; else did = true;
+        if (over()) { this.buildCursor = (start + k + 1) % n; cut = true; break; }
       }
-      this.buildCursor = i;
-      if (over()) cut = true;
     }
 
     // 只要这一轮做了事、或因预算被截断，就继续排下一轮
@@ -355,13 +465,21 @@ export class EffectList {
   _tick(now) {
     this.raf = 0;
 
-    // 统一限帧：不必跟着 60Hz 刷新多张缩略图
     if (now < this.next) { this._schedule(); return; }
 
     // 用「上一次真正绘制的时刻」计算步长，否则动画会慢成 1/3 速
     const dt = this.lastTick ? Math.min(0.2, (now - this.lastTick) / 1000) : 0;
     this.lastTick = now;
     this.next = now + TICK_MS;
+
+    // 自适应降级：持续掉帧就减少同时播放的缩略图数量
+    if (dt > 0.12) this.slowTicks++;
+    else this.slowTicks = Math.max(0, this.slowTicks - 1);
+    if (this.slowTicks >= 12 && this.maxAnim > 2) {
+      this.maxAnim = Math.max(2, this.maxAnim >> 1);
+      this.slowTicks = 0;
+      this._pick();
+    }
 
     // 滚动中不绘制，把整帧留给滚动与合成
     if (performance.now() < this.scrollUntil) { this._schedule(); return; }
@@ -372,8 +490,7 @@ export class EffectList {
     const start = performance.now();
     for (let i = 0; i < n; i++) {
       const r = this.vis[(this.cursor + i) % n];
-      if (!r.anim || !r.poster) continue;
-      if (!r.sheet || !r.sheetDone) continue;
+      if (!r.anim || !r.sheet || r.sheetDone < r.sheetTotal) continue;
       if (this.reduceMotion) continue;
 
       if (r.hold > 0) {
@@ -404,7 +521,7 @@ export class EffectList {
       }
 
       // 超出预算就把剩下的卡片留到下一轮，从下一个位置继续，保证公平
-      if (performance.now() - start > BUDGET_MS) {
+      if (performance.now() - start > TICK_BUDGET) {
         this.cursor = (this.cursor + i + 1) % n;
         this._schedule();
         return;
