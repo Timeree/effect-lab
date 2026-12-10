@@ -13,14 +13,18 @@ import { h } from './dom.js';
 const THUMB = 96; // 缩略图渲染长边（桌面）
 const THUMB_COARSE = 80; // 触屏设备略小，省内存也省 GPU
 const THUMB_SLOW = 64; // 逐帧很重的特效再降一档
-const MAX_SHEET_FRAMES = 12; // 精灵表最多抽这么多帧
+// 精灵表帧数上限：特效最多 28 帧，直接全量出帧，不再等距抽帧。
+// 抽帧会让动作一跳一跳（28 帧砍到 12 帧尤其明显），而整张表只上传一次，
+// 多十几帧的贴图成本可以忽略。幅宽上限只是防止 canvas 过大。
+const MAX_SHEET_FRAMES = 30;
+const SHEET_MAX_W = 4096;
 const WARM = 240; // 视口外仅预热一帧海报的距离
-const TICK_MS = 1000 / 30; // 缩略图目标帧率（贴图很便宜，30fps 更顺滑）
 const BUDGET_MS = 12; // 每个空闲回调用于预渲染的时间预算（一张海报约 3~10ms，够做两三张）
 const TICK_BUDGET = 6; // 单帧播放的时间预算
 const SCROLL_QUIET = 130; // 滚动停下多久后恢复绘制
 const MAX_ANIM = 30; // 同时播放动画的缩略图上限（只算屏幕内，贴图很便宜）
 const PICK_MS = 120; // 挑选动画卡的最小间隔
+const SINGLE_HOLD = 1; // 单次特效播完后静置的秒数（不重复的特效不能立刻重播，否则鬼畜闪烁）
 
 /** 统计一帧里有多少不透明像素，用来给海报挑更有内容的帧 */
 function coverage(data) {
@@ -48,7 +52,6 @@ export class EffectList {
     this.paused = false;
     this.motion = true;
     this.raf = 0;
-    this.next = 0;
     this.lastTick = 0;
     this.cursor = 0;
     this.buildCursor = 0;
@@ -108,9 +111,47 @@ export class EffectList {
         this.dirty = true;
         this._pick();
         this._kick0();
+        // 停手后立刻把屏幕内的白格补上，别等空闲回调（快滚后它会晚 300ms 才跑）
+        this._fillVisible(20);
         this._pump();
       }, SCROLL_QUIET + 20);
     }, { passive: true });
+  }
+
+  /**
+   * 把视口内还没画面的卡补上一张单帧海报。
+   * 只在滚动停下后调用：读一帧就要几毫秒到二十毫秒，滚动中同步做会直接卡住。
+   */
+  _fillVisible(limitMs) {
+    if (this.paused || !this.motion || document.hidden) return;
+    const t0 = performance.now();
+    const vh = window.innerHeight || 900;
+    const need = [];
+    for (const r of this.rows) {
+      if (r.poster || !r.anim) continue;
+      need.push(r);
+    }
+    if (!need.length) return;
+    need.sort((a, b) => a.top - b.top);
+    for (const r of need) {
+      // 单帧速描：不比较候选帧，画到哪帧算哪帧，先把白格填上
+      this._quickPoster(r);
+      if (performance.now() - t0 > limitMs) return;
+    }
+  }
+
+  /** 只渲染一帧当海报（比 _poster 快很多，用于补白格） */
+  _quickPoster(r) {
+    if (!this._ensure(r)) return false;
+    const inst = r.inst;
+    const f = inst.loop ? 0 : Math.round((inst.frames - 1) * 0.45);
+    const fr = inst.renderFrame(f);
+    r.image.data.set(fr.data);
+    r.ctx.putImageData(r.image, 0, 0);
+    r.posterFrame = f;
+    r.poster = true;
+    this._adapt(r, 0);
+    return true;
   }
 
   /** 重建网格（切换分类 / 搜索时调用） */
@@ -169,11 +210,12 @@ export class EffectList {
         // 精灵表：整段动画横向排开，播放时 drawImage 取样
         sheet: null, buf: null, steps: null, sheetDone: 0, sheetTotal: 0,
         poster: false, picked: false,
-        frame: 0, acc: 0, hold: 0,
+        frame: 0,
         visible: false, anim: false, ratio: 0, top: 0,
         slow: false, cost: 0,
         frameCov: null, steps0: null, posterFrame: undefined,
-        holdAt: undefined, playRate: 0, playTotal: 0,
+        holdAt: undefined, playRate: 0, playTotal: 0, playFrom: 0, rest: 0,
+        frameAt: 0, holdUntil: 0, lo0: 0, needRebuild: false, rebuilding: false, probed: false,
       };
       el._row = r;
       this.rows.push(r);
@@ -204,8 +246,8 @@ export class EffectList {
       r.playTotal = 0;
       r.playFrom = 0;
       r.frame = 0;
-      r.acc = 0;
-      r.hold = 0;
+      r.frameAt = 0;
+      r.holdUntil = 0;
     }
   }
 
@@ -233,12 +275,13 @@ export class EffectList {
     if (b.bottom < -WARM || b.top > (window.innerHeight || 900) + WARM) return true;
     const t0 = performance.now();
     const inst = r.inst, n = inst.frames;
-    // 候选帧等距取几张，选内容最多的一张当海报 —— 固定取 65% 会挑到
-    // 已经散尽的空帧（闪光/爆炸类的缩略图几乎全黑），观感上就像"预览错了"
-    const ks = n <= 4
-      ? Array.from({ length: n }, (_, i) => i)
-      : (inst.loop ? [0, 0.2, 0.4, 0.6, 0.8] : [0.15, 0.3, 0.45, 0.6, 0.8])
-        .map((k) => Math.round((n - 1) * k));
+    // 候选帧从"最可能有内容"的位置往外扩散：单次特效的高潮在中后段，
+    // 而重特效往往第一张就耗尽预算（见下面的 9ms 上限），起点必须选对，
+    // 否则海报和停帧就落在纯黑的起手帧上 —— 用户看到的"预览错了"。
+    const order = inst.loop ? [0, 0.25, 0.5, 0.75, 0.4, 0.9, 0.1] : [0.45, 0.6, 0.3, 0.75, 0.15, 0.9, 0.05];
+    const ks = n <= 4 ? Array.from({ length: n }, (_, i) => i)
+      : order.map((k) => Math.round((n - 1) * k))
+        .filter((v, i, a) => a.indexOf(v) === i);
     let bestC = -1, bestF = ks[0];
     for (const f of ks) {
       const fr = inst.renderFrame(f);
@@ -257,12 +300,31 @@ export class EffectList {
   _beginSheet(r) {
     if (!r.inst && !this._ensure(r)) return false;
     if (r.buf) return true;
+    // 先估一帧的成本：96px 太贵就当场换成 64px 再建。
+    // 否则会先整轮建完才发现该降级，白建一遍还要重建，首屏拖慢一两秒。
+    if (!r.probed) {
+      r.probed = true;
+      const f = r.inst.loop ? 0 : Math.round((r.inst.frames - 1) * 0.45);
+      const t = performance.now();
+      r.inst.renderFrame(f);
+      const cost = performance.now() - t;
+      if (!r.slow && cost > 22 && this.thumb > THUMB_SLOW) {
+        // 丢掉 96px 的实例，按 64px 重建
+        r.inst = null;
+        r.slow = true;
+        if (!this._ensure(r)) return false;
+      }
+    }
     const { w, h, frames } = r.inst;
-    // 等距抽帧，末帧保留（单次特效的高潮在结尾）
-    const count = Math.min(frames, MAX_SHEET_FRAMES);
+    // 尽量全量出帧：只有画布太宽时才抽帧。抽帧会让动作一跳一跳。
+    const fit = Math.max(2, Math.floor(SHEET_MAX_W / Math.max(1, w)));
+    const count = Math.max(2, Math.min(frames, MAX_SHEET_FRAMES, fit));
     const steps = new Array(count);
-    for (let i = 0; i < count; i++) steps[i] = Math.round((i * (frames - 1)) / Math.max(1, count - 1));
-    if (w * count > 4096) return false; // 超过常见纹理上限就不做动画
+    if (count >= frames) {
+      for (let i = 0; i < count; i++) steps[i] = i;
+    } else {
+      for (let i = 0; i < count; i++) steps[i] = Math.round((i * (frames - 1)) / Math.max(1, count - 1));
+    }
 
     r.steps = steps;
     r.sheetTotal = count;
@@ -275,24 +337,32 @@ export class EffectList {
     return true;
   }
 
-  /** 把下一帧写进大缓冲；返回是否还有剩余帧 */
+  /** 把接下来的帧写进大缓冲（一次调用尽量多写几帧）；返回是否还有剩余帧 */
   _build(r) {
     if (!this._beginSheet(r)) return false;
     if (r.sheetDone >= r.sheetTotal) return false;
     if (!r.inst || !r.buf || !r.steps) return false;
     const t0 = performance.now();
-    const i = r.sheetDone;
-    const { w, h, data } = r.inst.renderFrame(r.steps[i]);
-    const rowBytes = w * 4;
-    const dst = r.buf.data;
-    for (let y = 0; y < h; y++) {
-      dst.set(data.subarray(y * rowBytes, y * rowBytes + rowBytes), (y * w * r.sheetTotal + i * w) * 4);
+    // 一次空闲回调里把这张表连续建几帧，别每轮只建一帧：
+    // 28 帧的卡如果按一帧一轮建，要好几秒才动得起来，看起来就是"卡住不动"。
+    // 有 8ms 软上限，单帧特别贵时也至少完成一帧再让路。
+    while (r.sheetDone < r.sheetTotal) {
+      const i = r.sheetDone;
+      const fi = performance.now();
+      const { w, h, data } = r.inst.renderFrame(r.steps[i]);
+      const rowBytes = w * 4;
+      const dst = r.buf.data;
+      for (let y = 0; y < h; y++) {
+        dst.set(data.subarray(y * rowBytes, y * rowBytes + rowBytes), (y * w * r.sheetTotal + i * w) * 4);
+      }
+      // 顺手记下这一帧的内容量：建完表就能知道两端哪几帧其实没有内容
+      if (!r.frameCov) r.frameCov = new Float64Array(r.sheetTotal);
+      r.frameCov[i] = coverage(data);
+      r.sheetDone++;
+      // 每帧各自的耗时（不能用循环总耗时，否则后面的帧会被误判成重特效）
+      this._adapt(r, performance.now() - fi);
+      if (performance.now() - t0 > 8) break;
     }
-    // 顺手记下这一帧的内容量：建完表就能知道尾部哪几帧其实已经散尽
-    if (!r.frameCov) r.frameCov = new Float64Array(r.sheetTotal);
-    r.frameCov[i] = coverage(data);
-    r.sheetDone++;
-    this._adapt(r, performance.now() - t0);
 
     if (r.sheetDone >= r.sheetTotal) {
       // 一次性上传整张表
@@ -303,54 +373,68 @@ export class EffectList {
       r.buf = null;
       r.steps = null;
       this._finishSheet(r);
-      // 从海报帧开始播，避免"好看的海报 → 突然跳到空帧"的闪烁
-      r.frame = r.holdAt || 0;
+      // 从起手帧开始播，不要从停帧起播（否则一上来就是结尾画面，像闪一下）
+      r.frame = r.lo0;
+      r.rebuilding = false;
       this._blit(r);
+      // 这一轮建完才发现帧太贵：按小尺寸重建（丢弃旧表和旧实例，重新来一轮）
+      if (r.needRebuild) this._demote(r);
     }
     return r.sheetDone < r.sheetTotal;
   }
 
-  /** 表建好后定播放范围：掐掉两端空帧，单次特效停在代表帧 */
+  /** 表建好后定播放范围：掐掉两端空帧；单次特效停在淡出后的尾帧 */
   _finishSheet(r) {
     const cov = r.frameCov;
     const total = r.sheetTotal;
-    let lo = 0, hi = total - 1; // hi 为开区间上界（含）
+    let lo = 0, hi = total - 1;
     if (cov) {
       let peak = 0;
       for (let i = 0; i < total; i++) if (cov[i] > peak) peak = cov[i];
+      // 两端的空帧（内容不足峰值 6%）不播：弧光斩首帧纯黑，循环回去会闪一帧空白
       const eps = peak * 0.06;
-      // 两端都裁：首帧为空时（如弧光斩 f0 是纯黑）循环回去会闪一下空白
       while (lo < hi && cov[lo] < eps) lo++;
       while (hi > lo && cov[hi] < eps) hi--;
     }
     r.playFrom = lo;
+    r.lo0 = lo;
     r.playTotal = hi - lo + 1;
 
-    // 停在内容最多（或最接近海报帧）的那一帧，别停在空画面上
-    let best = lo;
-    if (cov) for (let i = lo; i <= hi; i++) if (cov[i] > cov[best]) best = i;
-    if (r.posterFrame !== undefined) {
-      let bd = Infinity;
-      for (let i = lo; i <= hi; i++) {
-        const d = Math.abs(r.steps0[i] - r.posterFrame);
-        if (d < bd) { bd = d; best = i; }
-      }
+    // 单次特效的停帧：取"余晖还看得见"的最后一帧，而不是最亮的爆点，
+    // 也不是几乎全黑的尾帧。停在爆点会像画面卡住抽搐；停在快散尽的尾帧
+    // 又会让卡片黑掉一整秒。取内容 >= 峰值 25% 的最后一帧最稳。
+    let hold = hi;
+    if (cov) {
+      let peak = 0;
+      for (let i = lo; i <= hi; i++) if (cov[i] > peak) peak = cov[i];
+      const need = peak * 0.25;
+      hold = lo;
+      for (let i = lo; i <= hi; i++) if (cov[i] >= need) hold = i;
     }
-    r.holdAt = best;
+    r.holdAt = hold;
+    // 单次特效播完后静置一会儿再重播：默认 hold 是 0，直接接下一轮就成了鬼畜闪烁
+    r.rest = r.inst.loop ? 0 : Math.max(r.inst.hold || 0, SINGLE_HOLD);
     r.frameCov = null;
     r.steps0 = null;
   }
 
   /** 精灵表就绪后，把当前帧贴到画布 */
   _blit(r) {
-    if (!r.sheet || !r.sheetDone) return;
-    // 尺寸以精灵表为准：实例可能在降级后换过，按旧实例取源区域会越界
-    const w = r.canvas.width, h = r.canvas.height;
-    const f = Math.min(r.frame % r.sheetTotal, r.sheetDone - 1);
+    if (!r.sheet) return;
+    // 重建期间旧表还可用，继续贴着播；只有真正建好表才按完整帧数播
+    if (!r.rebuilding && !r.sheetDone) return;
+    // 源区域必须按"精灵表自己的帧宽"来算：画布可能在降级后换过尺寸，
+    // 用画布宽去截表会整片错位（画面错乱）。目标区域才用画布尺寸。
+    const sw = r.sheet.width / r.sheetTotal;
+    const sh = r.sheet.height;
+    const dw = r.canvas.width, dh = r.canvas.height;
+    const total = r.sheetTotal || 1;
+    const f = Math.min(r.frame % total, r.sheetDone ? r.sheetDone - 1 : total - 1);
     // 精灵表帧是带透明度的，必须整块替换而不是叠加；
     // 用 copy 模式一次搞定，比 clearRect + drawImage 少一次全画布填充
     r.ctx.globalCompositeOperation = 'copy';
-    r.ctx.drawImage(r.sheet, f * w, 0, w, h, 0, 0, w, h);
+    r.ctx.imageSmoothingEnabled = false;
+    r.ctx.drawImage(r.sheet, f * sw, 0, sw, sh, 0, 0, dw, dh);
     r.ctx.globalCompositeOperation = 'source-over';
   }
 
@@ -358,9 +442,30 @@ export class EffectList {
   _adapt(r, cost) {
     r.cost = r.cost ? r.cost * 0.7 + cost * 0.3 : cost;
     if (r.slow || r.cost <= 26) return;
-    // 只把之后的重建降到小尺寸（下一轮 _ensure 生效）；
-    // 这里若立刻丢实例，正在进行的精灵表就没有渲染器了
+    // 建表途中不换尺寸（会把正在写的大缓冲作废）；等这一轮建完再降级，
+    // 由 _build 的收尾处调用 _demote。
     r.slow = true;
+    r.needRebuild = true;
+  }
+
+  /** 按 64px 重新建表：画面小一点但能稳定出帧，也好过掉帧卡顿 */
+  _demote(r) {
+    if (!r.needRebuild) return;
+    r.needRebuild = false;
+    // 保留旧表直到新表建好，避免降级瞬间画布变白
+    r.inst = null;      // 下次 _ensure 会按 THUMB_SLOW 重建实例
+    r.buf = null;
+    r.steps = null;
+    r.sheetDone = 0;
+    r.sheetTotal = 0;
+    r.playTotal = 0;
+    r.playFrom = 0;
+    r.lo0 = 0;
+    r.frameAt = 0;
+    r.holdUntil = 0;
+    // 新表还没建好，旧表继续贴着用（尺寸不同也没关系，_blit 会缩放）
+    r.rebuilding = true;
+    this._pumpSoon();
   }
 
   _resetInst(r) {
@@ -375,9 +480,16 @@ export class EffectList {
     r.posterFrame = undefined;
     r.holdAt = undefined;
     r.playRate = 0;
+    r.playTotal = 0;
+    r.playFrom = 0;
+    r.rest = 0;
+    r.frameAt = 0;
+    r.holdUntil = 0;
+    r.lo0 = 0;
+    r.needRebuild = false;
+    r.rebuilding = false;
+    r.probed = false;
     r.size = 0;
-    r.acc = 0;
-    r.hold = 0;
     r.frame = 0;
     r.cost = 0;
   }
@@ -419,7 +531,8 @@ export class EffectList {
     const vh = window.innerHeight || 900;
     const mid = vh * 0.42;
     const cand = [];
-    // 候选只有屏幕内的十几张，读一次位置只会触发一次布局
+    // 这里要读 getBoundingClientRect，不能对所有行都读（会连续触发布局）。
+    // 只对"屏幕内"的卡读；若观察器回调偶尔漏标，用与中间带 260px 的容差兜底。
     for (const r of this.rows) {
       if (!r.anim) { r.picked = false; continue; }
       const b = r.el.getBoundingClientRect();
@@ -460,28 +573,12 @@ export class EffectList {
       for (const r of this.rows) r.picked = false;
       this.vis = [];
     }
-    // 刚进屏幕还没海报的卡立刻补一张：快滚时也不留白格
-    this._posterNow();
     this._kick0();
-  }
-
-  /** 屏幕内还没海报的卡同步补画（限时限张），剩下的交给空闲队列 */
-  _posterNow() {
-    if (this.paused || !this.motion || document.hidden) return;
-    const t0 = performance.now();
-    const need = [];
-    for (const r of this.rows) if (r.anim && !r.poster) need.push(r);
-    if (need.length > 1) need.sort((a, b) => a.top - b.top);
-    for (const r of need) {
-      this._poster(r);
-      if (performance.now() - t0 > 14) return;
-    }
   }
 
   _kick0() {
     const need = !this.paused && !document.hidden && this.motion && this.vis.length > 0;
     if (need && !this.raf) {
-      this.next = 0;
       this.raf = requestAnimationFrame((t) => this._tick(t));
     } else if (!need && this.raf) {
       cancelAnimationFrame(this.raf);
@@ -546,14 +643,26 @@ export class EffectList {
     //    滚动中先不建表，把算力让给海报和滚动本身
     if (!scrolling && !cut && this.motion && !this.reduceMotion && this.vis.length) {
       const n = this.vis.length;
-      const start = this.buildCursor % n;
+      let start = this.buildCursor % n;
       for (let k = 0; k < n; k++) {
         const r = this.vis[(start + k) % n];
-        if (!r.poster || !r.inst) continue;
-        if (r.sheetDone >= r.sheetTotal && r.sheet) continue;
-        if (this._build(r)) did = true; else did = true;
+        // 重建中的卡 inst 是空的（要按新尺寸重建），不能因此跳过
+        if (!r.rebuilding && (!r.poster || !r.inst)) continue;
+        // 已完成就不用再建；正在降级重建的卡要重新建一遍
+        if (!r.rebuilding && r.sheetDone >= r.sheetTotal && r.sheet) continue;
+        // 一张卡一次尽量建完（内部有 8ms 软上限），别让 28 帧的卡拖好几秒
+        let built = false;
+        do {
+          const before = r.sheetDone;
+          const more = this._build(r);
+          if (r.sheetDone > before) built = true;
+          if (!more) break;
+          if (performance.now() - t0 > BUDGET_MS) break;
+        } while (true);
+        if (built) did = true;
         if (over()) { this.buildCursor = (start + k + 1) % n; cut = true; break; }
       }
+      if (!cut) this.buildCursor = 0;
     }
 
     // 只要这一轮做了事、或因预算被截断，就继续排下一轮
@@ -562,13 +671,11 @@ export class EffectList {
 
   _tick(now) {
     this.raf = 0;
-
-    if (now < this.next) { this._schedule(); return; }
-
-    // 用「上一次真正绘制的时刻」计算步长，否则动画会慢成 1/3 速
+    // 不再按 30Hz 节流：缩略图只是贴精灵表，成本很低，
+    // 而 30Hz 的时间粒度和 12~20fps 的特效对不上，会变成忽快忽慢的抖动。
+    // 每帧检查一次"该不该换帧"，换不换由各自的绝对时钟决定。
     const dt = this.lastTick ? Math.min(0.2, (now - this.lastTick) / 1000) : 0;
     this.lastTick = now;
-    this.next = now + TICK_MS;
 
     // 自适应降级：持续掉帧就减少同时播放的缩略图数量
     if (dt > 0.12) this.slowTicks++;
@@ -585,41 +692,55 @@ export class EffectList {
     const n = this.vis.length;
     if (!n) { this._schedule(); return; }
 
-    const start = performance.now();
+    // 用绝对时钟推进：每张卡记住"这一帧开始于何时"，按 真实经过时间/帧间隔
+    // 算出该走到第几帧。这样即使某一帧被推迟（滚动、掉帧），节奏也不会累积漂移，
+    // 也就不会出现"忽快忽慢"的抖动。
+    const nowMs = performance.now();
+    const start = nowMs;
     for (let i = 0; i < n; i++) {
       const r = this.vis[(this.cursor + i) % n];
       if (!r.anim || !r.inst || !r.sheet || r.sheetDone < r.sheetTotal) continue;
       if (this.reduceMotion) continue;
 
-      if (r.hold > 0) {
-        r.hold -= dt;
-        if (r.hold > 0) continue;
-        r.hold = 0;
-        r.acc = 0;
-        r.frame = r.playFrom || 0;
+      const from = r.playFrom || 0;
+      const total = r.playTotal || r.sheetTotal;
+      const rate = r.playRate || r.inst.fps;
+      const stepMs = 1000 / rate;
+
+      // 刚入选/刚建好表的卡没有时间锚点，先对一次钟再从首帧开始
+      if (!r.frameAt) { r.frameAt = nowMs; continue; }
+
+      // 静置中：等到时间再从首帧开始下一轮
+      if (r.holdUntil > nowMs) continue;
+      if (r.holdUntil) {
+        r.holdUntil = 0;
+        r.frame = from;
+        r.frameAt = nowMs;
         this._blit(r);
-      } else {
-        r.acc += dt * (r.playRate || r.inst.fps);
-        if (r.acc >= 1) {
-          const steps = Math.floor(r.acc);
-          r.acc %= 1;
-          const from = r.playFrom || 0;
-          const total = r.playTotal || r.sheetTotal;
-          let f = r.frame + steps;
-          if (f >= from + total) {
-            if (r.inst.hold > 0) {
-              // 停在代表帧上（末帧通常是散尽的空白），停够 hold 再播下一轮
-              f = r.holdAt !== undefined ? r.holdAt : from + total - 1;
-              r.acc = 0;
-              r.hold = r.inst.hold;
-            } else {
-              f = from + ((f - from) % total);
-            }
-          }
-          r.frame = f;
-          this._blit(r);
+        continue;
+      }
+
+      if (nowMs < r.frameAt + stepMs) continue;
+
+      // 追帧：跳过已经错过的帧，但最多只跳一整轮，避免卡顿后疯狂刷帧
+      const elapsed = Math.floor((nowMs - r.frameAt) / stepMs);
+      const steps = Math.min(elapsed, total);
+      let f = r.frame + steps;
+      let wrapped = false;
+      if (f >= from + total) {
+        wrapped = true;
+        if (r.rest > 0) {
+          // 单次特效：停在代表帧上静置 rest 秒，避免一闪一停像鬼畜
+          f = r.holdAt !== undefined ? r.holdAt : from + total - 1;
+          r.holdUntil = nowMs + r.rest * 1000;
+        } else {
+          f = from + ((f - from) % total);
         }
       }
+      r.frame = f;
+      // 锚点按理论时间前进，而不是"现在"：否则每次晚到一点点都会累积成慢放
+      r.frameAt = wrapped ? nowMs : r.frameAt + steps * stepMs;
+      this._blit(r);
 
       // 超出预算就把剩下的卡片留到下一轮，从下一个位置继续，保证公平
       if (performance.now() - start > TICK_BUDGET) {
