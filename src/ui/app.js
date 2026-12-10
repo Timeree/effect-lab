@@ -92,6 +92,8 @@ function toggleMotion() {
 el.motion.addEventListener('click', () => toggleMotion());
 syncMotion();
 
+if (location.search.includes('debug')) window.__fxList = list;
+
 let fxControls = null, moreControls = null, advControls = null, quickControls = null;
 
 // 尺寸 / 帧数放在导出按钮上方，其余高级参数留在右侧折叠里

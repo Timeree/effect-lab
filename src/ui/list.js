@@ -53,7 +53,9 @@ export class EffectList {
     this.buildCursor = 0;
     this.pumpId = 0;
     this.pickId = 0;
+    this.wakeId = 0;
     this.scrollUntil = 0;
+    this.dirty = false;
     this.slowTicks = 0;
     this.reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
@@ -62,9 +64,8 @@ export class EffectList {
     this.idle = window.requestIdleCallback
       ? (fn) => window.requestIdleCallback(fn, { timeout: 260 })
       : (fn) => setTimeout(fn, 24);
-    this.cancelIdle = window.cancelIdleCallback
-      ? (id) => window.cancelIdleCallback(id)
-      : (id) => clearTimeout(id);
+    // 不用 cancelIdleCallback：Chrome 里取消后同帧再排会整段延迟，宁可让到期的回调空跑一次
+    this.cancelIdle = () => {};
     this.cardH = 220;
 
     // 近处（含预热距离）：负责生成静态海报与预渲染
@@ -76,7 +77,7 @@ export class EffectList {
         }
         this._trim();
         this._kick();
-        this._pump();
+        this._pumpSoon();
       },
       { rootMargin: `${WARM}px 0px` }
     );
@@ -92,12 +93,22 @@ export class EffectList {
           r.top = e.boundingClientRect ? e.boundingClientRect.top : 0;
         }
         this._kick();
-        this._pump();
+        this._pumpSoon();
       }
     );
-    document.addEventListener('visibilitychange', () => { this._kick(); this._pump(); });
+    document.addEventListener('visibilitychange', () => { this._kick(); this._pumpSoon(); });
     window.addEventListener('scroll', () => {
       this.scrollUntil = performance.now() + SCROLL_QUIET;
+      this._kick();
+      // 停手后把预渲染重新唤醒（同时刷新要为哪些卡出海报）
+      clearTimeout(this.wakeId);
+      this.wakeId = setTimeout(() => {
+        if (this.paused) return;
+        this.dirty = true;
+        this._pick();
+        this._kick0();
+        this._pump();
+      }, SCROLL_QUIET + 20);
     }, { passive: true });
   }
 
@@ -107,6 +118,7 @@ export class EffectList {
       this.observer.unobserve(r.el);
       this.animObserver.unobserve(r.el);
     }
+    if (this.pickId) { clearTimeout(this.pickId); this.pickId = 0; }
     this.rows = [];
     this.byId.clear();
     this.vis = [];
@@ -233,7 +245,7 @@ export class EffectList {
   /** 建表：只分配一次大缓冲，逐帧渲染时直接写进去 */
   _beginSheet(r) {
     if (!r.inst && !this._ensure(r)) return false;
-    if (r.sheet || r.buf) return !!r.buf;
+    if (r.buf) return true;
     const { w, h, frames } = r.inst;
     // 等距抽帧，末帧保留（单次特效的高潮在结尾）
     const count = Math.min(frames, MAX_SHEET_FRAMES);
@@ -252,6 +264,7 @@ export class EffectList {
   _build(r) {
     if (!this._beginSheet(r)) return false;
     if (r.sheetDone >= r.sheetTotal) return false;
+    if (!r.inst || !r.buf || !r.steps) return false;
     const t0 = performance.now();
     const i = r.sheetDone;
     const { w, h, data } = r.inst.renderFrame(r.steps[i]);
@@ -279,7 +292,8 @@ export class EffectList {
   /** 精灵表就绪后，把当前帧贴到画布 */
   _blit(r) {
     if (!r.sheet || !r.sheetDone) return;
-    const w = r.inst.w, h = r.inst.h;
+    // 尺寸以精灵表为准：实例可能在降级后换过，按旧实例取源区域会越界
+    const w = r.canvas.width, h = r.canvas.height;
     const f = Math.min(r.frame % r.sheetTotal, r.sheetDone - 1);
     r.ctx.drawImage(r.sheet, f * w, 0, w, h, 0, 0, w, h);
   }
@@ -288,8 +302,9 @@ export class EffectList {
   _adapt(r, cost) {
     r.cost = r.cost ? r.cost * 0.7 + cost * 0.3 : cost;
     if (r.slow || r.cost <= 26) return;
+    // 只把之后的重建降到小尺寸（下一轮 _ensure 生效）；
+    // 这里若立刻丢实例，正在进行的精灵表就没有渲染器了
     r.slow = true;
-    this._resetInst(r);
   }
 
   _resetInst(r) {
@@ -313,6 +328,7 @@ export class EffectList {
     const r = this.byId.get(id);
     if (!r) return;
     this._resetInst(r);
+    r.slow = false;
     this._pump();
     if (r.visible) this._poster(r);
   }
@@ -342,14 +358,13 @@ export class EffectList {
    */
   _pick() {
     const vh = window.innerHeight || 900;
-    // 用 offsetTop + scrollY 估算位置：offsetTop 已缓存，读取它不会触发布局
-    const mid = window.scrollY + vh * 0.42;
-    const half = this.cardH * 0.5;
+    const mid = vh * 0.42;
     const cand = [];
+    // 候选只有屏幕内的十几张，读一次位置只会触发一次布局
     for (const r of this.rows) {
       if (!r.anim) { r.picked = false; continue; }
-      const center = r.el.offsetTop + half;
-      cand.push({ r, d: Math.abs(center - mid) - (r.picked ? 70 : 0) });
+      const b = r.el.getBoundingClientRect();
+      cand.push({ r, d: Math.abs(b.top + b.height * 0.5 - mid) - (r.picked ? 70 : 0) });
     }
     cand.sort((a, b) => a.d - b.d);
     const n = Math.min(this.maxAnim, cand.length);
@@ -363,7 +378,7 @@ export class EffectList {
     }
     this.vis = this.rows.filter((r) => r.picked);
     // 新入选的卡立刻排队补表
-    if (changed) this._pump();
+    if (changed) this._pumpSoon();
   }
 
   _kick() {
@@ -415,23 +430,34 @@ export class EffectList {
   /** 空闲预渲染：海报优先，然后给入选的少量卡片补精灵表 */
   _pump() {
     if (this.paused || document.hidden || this.pumpId) return;
-    this.pumpId = this.idle(() => {
+    this.pumpId = this.idle((dl) => {
       this.pumpId = 0;
+      window.__ric=(window.__ric||0)+1; window.__ricT=dl&&dl.timeRemaining&&dl.timeRemaining();
       this._pumpStep();
     });
   }
 
+  /** 滚动中请求预渲染：先记下来，等滚动停下再真正排队 */
+  _pumpSoon() {
+    this.dirty = true;
+    this._pump();
+  }
+
   _pumpStep() {
     if (this.paused || document.hidden) return;
-    if (performance.now() < this.scrollUntil) { this._pump(); return; }
+    // 滚动中先等等；滚动停下后 scroll 监听的计时器会把预渲染重新排上
+    if (performance.now() < this.scrollUntil) return;
+    this.dirty = false;
 
     const t0 = performance.now();
     let did = false, cut = false;
     const over = () => performance.now() - t0 > BUDGET_MS;
 
-    // 1) 屏幕内先出海报，保证任何时刻都看不到白格
-    for (const r of this.rows) {
-      if (!r.anim || r.poster) continue;
+    // 1) 屏幕内先出海报，保证任何时刻都看不到白格（先排离视口中线最近的）
+    const near = [];
+    for (const r of this.rows) if (r.anim && !r.poster) near.push(r);
+    if (near.length > 1) near.sort((a, b) => a.top - b.top);
+    for (const r of near) {
       if (this._poster(r)) did = true;
       if (over()) { cut = true; break; }
     }
@@ -459,7 +485,7 @@ export class EffectList {
     }
 
     // 只要这一轮做了事、或因预算被截断，就继续排下一轮
-    if (did || cut) this._pump();
+    if ((did || cut) && performance.now() >= this.scrollUntil) this._pump();
   }
 
   _tick(now) {
@@ -490,7 +516,7 @@ export class EffectList {
     const start = performance.now();
     for (let i = 0; i < n; i++) {
       const r = this.vis[(this.cursor + i) % n];
-      if (!r.anim || !r.sheet || r.sheetDone < r.sheetTotal) continue;
+      if (!r.anim || !r.inst || !r.sheet || r.sheetDone < r.sheetTotal) continue;
       if (this.reduceMotion) continue;
 
       if (r.hold > 0) {
