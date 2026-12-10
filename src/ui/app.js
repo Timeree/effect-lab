@@ -49,9 +49,11 @@ function paramsOf(id) {
 
 // ---------- 元素 ----------
 const el = {
-  search: $('#search'), count: $('#count'), catBar: $('#cat-bar'), list: $('#list'),
+  search: $('#search'), searchClear: $('#search-clear'), count: $('#count'), catBar: $('#cat-bar'), list: $('#list'),
   modal: $('#modal'), title: $('#fx-title'), desc: $('#fx-desc'), chips: $('#fx-chips'),
+  eyebrow: $('#fx-eyebrow'),
   fav: $('#btn-fav'), wrap: $('#canvas-wrap'), canvas: $('#preview'), hint: $('#hint'),
+  view: $('#btn-view'), viewMenu: $('#view-menu'),
   play: $('#btn-play'), prev: $('#btn-prev'), next: $('#btn-next'), scrub: $('#scrub'),
   frameLabel: $('#frame-label'), loop: $('#chk-loop'),
   sheetInfo: $('#sheet-info'), quickParams: $('#quick-params'),
@@ -85,15 +87,15 @@ function renderCats() {
   const item = (id, name, color, n, star) => {
     const on = state.category === id;
     return h('button', {
-      class: 'nav-item' + (on ? ' on' : ''),
+      class: 'tab' + (on ? ' on' : ''),
       'data-cat': id,
+      title: name,
       onclick: () => { state.category = id; save(); renderCats(); renderList(); },
     },
-      star ? h('span', { class: 'nav-star', text: '★' })
-        : color ? h('span', { class: 'nav-dot', style: `background:${color}` })
-        : h('span', { class: 'nav-dot', style: 'background:#3a4048' }),
-      h('span', { class: 'nav-name', text: name }),
-      h('span', { class: 'nav-count', text: String(n) }));
+      star ? h('span', { class: 'tab-star', text: '★' })
+        : h('span', { class: 'tab-dot', style: `background:${color || '#3a4048'}` }),
+      h('span', { class: 'tab-name', text: name }),
+      h('span', { class: 'tab-count', text: String(n) }));
   };
 
   const nodes = [item('all', '全部', null, effects.length)];
@@ -108,8 +110,13 @@ function renderCats() {
 function visibleEffects() {
   const q = el.search.value.trim().toLowerCase();
   if (q) {
-    return effects.filter((d) =>
-      d.name.toLowerCase().includes(q) || d.id.includes(q) || (d.desc || '').toLowerCase().includes(q));
+    return effects.filter((d) => {
+      const cat = CATEGORY_MAP.get(d.category);
+      return d.name.toLowerCase().includes(q)
+        || d.id.includes(q)
+        || (d.desc || '').toLowerCase().includes(q)
+        || (cat && cat.name.includes(q));
+    });
   }
   if (state.category === 'fav') return effects.filter((d) => favSet.has(d.id));
   if (state.category === 'all') return effects;
@@ -119,7 +126,7 @@ function visibleEffects() {
 function renderList() {
   const items = visibleEffects();
   list.setItems(items);
-  el.count.textContent = `${items.length} / ${effects.length}`;
+  el.count.textContent = items.length === effects.length ? `${effects.length} 特效` : `${items.length} / ${effects.length}`;
 }
 
 // ---------- 收藏 ----------
@@ -175,6 +182,7 @@ function close() {
   document.body.classList.remove('modal-open');
   player.stop();
   sheet.clear();
+  setViewMenu(false);
   list.resume();
   list.refresh(state.effectId);
   setHash('');
@@ -201,6 +209,13 @@ function select(def) {
   player.setEffect(def, p);
   el.title.textContent = def.name;
   el.desc.textContent = def.desc || '';
+  const cat = CATEGORY_MAP.get(def.category);
+  el.eyebrow.replaceChildren(
+    h('span', { class: 'dot', style: `background:${cat ? cat.color : '#8a94a0'}` }),
+    h('b', { text: cat ? cat.name : def.category }),
+    h('span', { text: '·' }),
+    h('span', { class: 'mono', text: def.id }),
+  );
   el.hint.textContent = def.interactive ? def.interactive.hint || '移动鼠标进行交互' : '';
   document.title = `${def.name} · 特效实验室`;
 
@@ -223,10 +238,6 @@ function updateChips() {
   if (!def || !inst) return;
   const cat = CATEGORY_MAP.get(def.category);
   const chips = [
-    h('span', { class: 'chip cat' },
-      h('span', { class: 'nav-dot', style: `background:${cat ? cat.color : '#888'}` }),
-      cat ? cat.name : def.category),
-    h('span', { class: 'chip mono', text: def.id }),
     h('span', { class: 'chip mono', text: `${inst.w}×${inst.h}` }),
     h('span', { class: 'chip mono', text: `${inst.frames} 帧 · ${inst.fps.toFixed(1)} fps` }),
     h('span', { class: 'chip', text: inst.loop ? '循环' : '单次' }),
@@ -267,10 +278,17 @@ function syncTransport() {
   onFrame(player.frame, inst);
 }
 
+function setPlayIcon() {
+  const use = el.play.querySelector('use');
+  if (use) use.setAttribute('href', player.playing ? '#i-pause' : '#i-play');
+  el.play.dataset.state = player.playing ? 'pause' : 'play';
+  el.play.setAttribute('aria-label', player.playing ? '暂停' : '播放');
+}
+
 function onFrame(frame, inst) {
   el.scrub.value = String(frame);
   el.frameLabel.textContent = `帧 ${frame + 1} / ${inst.frames}`;
-  el.play.dataset.state = player.playing ? 'pause' : 'play';
+  setPlayIcon();
   sheet.setCursor(frame);
 }
 
@@ -379,6 +397,18 @@ async function doExportAll() {
   }
 }
 
+// ---------- 视图弹层 ----------
+function setViewMenu(open) {
+  el.viewMenu.classList.toggle('hidden', !open);
+  el.view.setAttribute('aria-expanded', String(open));
+}
+el.view.addEventListener('click', () => setViewMenu(el.viewMenu.classList.contains('hidden')));
+document.addEventListener('click', (e) => {
+  if (el.viewMenu.classList.contains('hidden')) return;
+  if (el.viewMenu.contains(e.target) || el.view.contains(e.target)) return;
+  setViewMenu(false);
+});
+
 // ---------- 事件 ----------
 el.modal.addEventListener('click', (e) => { if (e.target === el.modal) close(); });
 $('#btn-close').addEventListener('click', close);
@@ -406,9 +436,21 @@ $('#btn-export-all').addEventListener('click', doExportAll);
 
 // 搜索输入防抖，避免每敲一个字就重建整张列表
 let searchTimer = 0;
+function syncSearchClear() {
+  const has = !!el.search.value;
+  el.searchClear.classList.toggle('hidden', !has);
+  el.searchClear.classList.toggle('is-on', has);
+}
 el.search.addEventListener('input', () => {
+  syncSearchClear();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(renderList, 110);
+});
+el.searchClear.addEventListener('click', () => {
+  el.search.value = '';
+  syncSearchClear();
+  renderList();
+  el.search.focus();
 });
 
 window.addEventListener('keydown', (e) => {
@@ -417,7 +459,15 @@ window.addEventListener('keydown', (e) => {
   const typing = tag === 'input' || tag === 'select' || tag === 'textarea';
 
   if (!modalOpen) {
-    if (typing) return;
+    if (typing) {
+      if (e.key === 'Escape' && el.search.value) {
+        el.search.value = '';
+        syncSearchClear();
+        renderList();
+        el.search.blur();
+      }
+      return;
+    }
     if (e.key === '/') { e.preventDefault(); el.search.focus(); }
     else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); shuffle(); }
     return;
@@ -429,6 +479,10 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'ArrowLeft') { e.preventDefault(); player.playing = false; player.seek(player.frame - 1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); player.playing = false; player.seek(player.frame + 1); }
   else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFav(state.effectId); }
+  else if (e.key === 'b' || e.key === 'B') {
+    const list = ['grid', 'dark', 'ground', 'light'];
+    setBg(list[(list.indexOf(state.bg) + 1) % list.length]);
+  }
 });
 
 window.addEventListener('hashchange', () => {

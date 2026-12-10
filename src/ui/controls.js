@@ -1,5 +1,15 @@
 // 根据 schema 生成参数控件（颜色 / 滑杆 / 下拉 / 开关）
+// 版式：标签 + 控件 + 静默数值；数值聚焦时才显示输入框外观。
 import { h, clamp } from './dom.js';
+
+const pct = (v, min, max) => {
+  if (!(max > min)) return 0;
+  return Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100));
+};
+
+function styleRange(input, v, min, max) {
+  input.style.setProperty('--p', pct(v, min, max).toFixed(2) + '%');
+}
 
 /**
  * @param root     容器
@@ -20,8 +30,8 @@ export function buildControls(root, schema, values, onChange) {
     let a, b;
 
     if (f.type === 'color') {
-      a = h('input', { type: 'color', value: v });
-      b = h('input', { type: 'text', class: 'mono', value: v, spellcheck: false, maxLength: 7 });
+      a = h('input', { type: 'color', value: v, 'aria-label': f.label });
+      b = h('input', { type: 'text', class: 'ctl-num', value: v, spellcheck: false, maxLength: 7, 'aria-label': f.label + ' 十六进制' });
       a.addEventListener('input', () => { b.value = a.value; emit(a.value); });
       b.addEventListener('change', () => {
         let s = b.value.trim();
@@ -29,13 +39,14 @@ export function buildControls(root, schema, values, onChange) {
         if (/^#[0-9a-f]{6}$/i.test(s)) { a.value = s.toLowerCase(); b.value = a.value; emit(a.value); }
         else b.value = a.value;
       });
+      b.addEventListener('focus', () => b.select());
       row.append(a, b);
     } else if (f.type === 'range' || f.type === 'int') {
       const step = f.step ?? (f.type === 'int' ? 1 : 0.01);
       if (f.key === 'seed') {
         // 种子：数字框 + 掷骰子
-        a = h('input', { type: 'number', min: f.min, max: f.max, step: 1, value: v });
-        b = h('button', { class: 'btn small dice', title: '随机种子', text: '随机' });
+        a = h('input', { type: 'number', class: 'ctl-num', min: f.min, max: f.max, step: 1, value: v, 'aria-label': f.label });
+        b = h('button', { class: 'dice', type: 'button', title: '随机种子', text: '随机' });
         a.addEventListener('change', () => {
           const x = clamp(Math.round(Number(a.value) || 0), f.min, f.max);
           a.value = x;
@@ -46,27 +57,36 @@ export function buildControls(root, schema, values, onChange) {
           a.value = x;
           emit(x);
         });
+        row.append(a, b);
       } else {
-        a = h('input', { type: 'range', min: f.min, max: f.max, step, value: v });
-        b = h('input', { type: 'number', class: 'mono', min: f.min, max: f.max, step, value: v });
-        a.addEventListener('input', () => { b.value = a.value; emit(Number(a.value)); });
+        a = h('input', { type: 'range', min: f.min, max: f.max, step, value: v, 'aria-label': f.label });
+        b = h('input', { type: 'number', class: 'ctl-num', min: f.min, max: f.max, step, value: v, 'aria-label': f.label + ' 数值' });
+        styleRange(a, v, f.min, f.max);
+        a.addEventListener('input', () => {
+          b.value = a.value;
+          styleRange(a, Number(a.value), f.min, f.max);
+          emit(Number(a.value));
+        });
         b.addEventListener('change', () => {
           let x = Number(b.value);
           if (!Number.isFinite(x)) x = values[f.key];
           x = clamp(x, f.min, f.max);
           b.value = x;
           a.value = x;
+          styleRange(a, x, f.min, f.max);
           emit(x);
         });
+        b.addEventListener('focus', () => b.select());
+        row.append(a, b);
       }
-      row.append(a, b);
     } else if (f.type === 'select') {
-      a = h('select', {}, ...f.options.map(([val, label]) => h('option', { value: val, selected: val === v }, label)));
+      a = h('select', { 'aria-label': f.label }, ...f.options.map(([val, label]) => h('option', { value: val, selected: val === v }, label)));
       a.addEventListener('change', () => emit(a.value));
       row.append(a);
     } else if (f.type === 'bool') {
-      a = h('input', { type: 'checkbox', checked: !!v });
-      a.addEventListener('change', () => emit(a.checked));
+      const box = h('input', { type: 'checkbox', checked: !!v });
+      box.addEventListener('change', () => emit(box.checked));
+      a = h('label', { class: 'switch' }, box, h('span', { class: 'switch-track', 'aria-hidden': 'true' }));
       row.append(a);
     }
     refs.set(f.key, { f, a, b });
@@ -77,12 +97,20 @@ export function buildControls(root, schema, values, onChange) {
     set(key, val) {
       const r = refs.get(key);
       if (!r) return;
-      if (r.f.type === 'bool') r.a.checked = !!val;
-      else {
+      const f = r.f;
+      if (f.type === 'bool') { r.a.querySelector('input').checked = !!val; return; }
+      if (f.type === 'range' || f.type === 'int') {
         r.a.value = val;
-        if (r.b && r.f.type !== 'range' && r.f.type !== 'int') r.b.value = val;
-        if (r.b && (r.f.type === 'range' || r.f.type === 'int')) r.b.value = val;
+        if (r.b) r.b.value = val;
+        if (f.type === 'range') styleRange(r.a, val, f.min, f.max);
+        return;
       }
+      if (f.type === 'color') {
+        r.a.value = val;
+        r.b.value = val;
+        return;
+      }
+      r.a.value = val;
     },
   };
 }

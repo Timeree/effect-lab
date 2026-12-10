@@ -17,6 +17,10 @@ export class Player {
     this.last = 0;
     this.dirty = false;
     this.image = null;
+    this.cache = [];
+    this.cacheOn = false;
+    this.gen = 0;
+    this.prefetchId = 0;
     this.running = false;
     this.raf = 0;
 
@@ -43,6 +47,7 @@ export class Player {
     this.running = false;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
+    this._resetCache();
   }
 
   setEffect(def, params) {
@@ -51,6 +56,7 @@ export class Player {
     this.acc = 0;
     this.hold = 0;
     this.playing = true;
+    this._resetCache();
     this._resize();
     this.dirty = true;
   }
@@ -59,8 +65,17 @@ export class Player {
     if (!this.inst) return;
     this.inst.configure(params);
     this.frame = Math.min(this.frame, this.inst.frames - 1);
+    this._resetCache();
     this._resize();
     this.dirty = true;
+  }
+
+  /** 参数变了，已缓存的帧全部作废 */
+  _resetCache() {
+    this.cache.length = 0;
+    this.gen++;
+    if (this.prefetchId && window.cancelIdleCallback) window.cancelIdleCallback(this.prefetchId);
+    this.prefetchId = 0;
   }
 
   restart() { this.frame = 0; this.acc = 0; this.hold = 0; this.playing = true; this.dirty = true; }
@@ -80,6 +95,8 @@ export class Player {
       this.canvas.height = h;
       this.image = new ImageData(w, h);
     }
+    // 单帧缓冲不大时才缓存整段动画（循环播放与拖动时间轴会明显更顺）
+    this.cacheOn = w * h * 4 * this.inst.frames <= 24e6;
     this.fit();
   }
 
@@ -151,11 +168,36 @@ export class Player {
     }
     if (this.dirty && inst) {
       this.dirty = false;
-      const fr = inst.renderFrame(this.frame);
-      this.image.data.set(fr.data);
-      this.ctx.putImageData(this.image, 0, 0);
+      this._paint(this.frame);
       this.onFrame(this.frame, inst);
+      // 暂停时把缺失的帧空闲预渲染，之后拖动时间轴 / 单帧步进几乎瞬间完成
+      if (!this.playing && this.cacheOn && !this.prefetchId) this._prefetch(this.gen);
     }
     if (this.running) this.raf = requestAnimationFrame((t) => this._tick(t));
+  }
+
+  _paint(frame) {
+    const inst = this.inst;
+    let buf = this.cache[frame];
+    if (!buf) {
+      const fr = inst.renderFrame(frame);
+      if (this.cacheOn) buf = this.cache[frame] = new Uint8ClampedArray(fr.data);
+      else buf = fr.data;
+    }
+    this.image.data.set(buf);
+    this.ctx.putImageData(this.image, 0, 0);
+  }
+
+  _prefetch(gen) {
+    if (gen !== this.gen || this.playing || !this.inst) { this.prefetchId = 0; return; }
+    const total = this.inst.frames;
+    let next = -1;
+    for (let f = 0; f < total; f++) if (!this.cache[f]) { next = f; break; }
+    if (next < 0) { this.prefetchId = 0; return; }
+    const fr = this.inst.renderFrame(next);
+    this.cache[next] = new Uint8ClampedArray(fr.data);
+    this.prefetchId = window.requestIdleCallback
+      ? window.requestIdleCallback(() => { this.prefetchId = 0; this._prefetch(gen); }, { timeout: 700 })
+      : setTimeout(() => { this.prefetchId = 0; this._prefetch(gen); }, 80);
   }
 }

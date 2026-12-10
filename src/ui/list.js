@@ -33,6 +33,7 @@ export class EffectList {
     this.last = 0;
     this.next = 0;
     this.cursor = 0;
+    this.primeToken = 0;
     this.reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     this.observer = new IntersectionObserver(
@@ -107,6 +108,28 @@ export class EffectList {
 
     this.root.replaceChildren(frag);
     this._kick();
+    this._prime();
+  }
+
+  /** 首屏优先：分批把视口内的卡片先画出来，避免空白格停留 */
+  _prime() {
+    const token = ++this.primeToken;
+    const step = () => {
+      if (token !== this.primeToken || this.paused || document.hidden) return;
+      const t0 = performance.now();
+      const vh = window.innerHeight;
+      let more = false;
+      for (const r of this.rows) {
+        if (r.inst) continue;
+        const rect = r.el.getBoundingClientRect();
+        if (rect.top > vh + 40) break;
+        if (rect.bottom < -40) continue;
+        this._draw(r);
+        if (performance.now() - t0 > 18) { more = true; break; }
+      }
+      if (more) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   /** 弹窗里改过参数后，同步这一行 */

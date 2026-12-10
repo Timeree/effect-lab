@@ -124,9 +124,15 @@ export class SheetView {
     this.frame = frame;
     if (!this.inst) return;
     const { w, h } = this.inst;
+    const fw = w * this.k;
     const s = this.cursor.style;
-    s.left = Math.round(frame * w * this.k) + 'px';
-    s.width = Math.round(w * this.k) + 'px';
+    s.left = Math.round(frame * fw) + 'px';
+    s.width = Math.round(fw) + 'px';
     s.height = Math.round(h * this.k) + 'px';
+    // 选中的帧超出可视范围时，把胶片条平滑带到它附近
+    const outer = this.scroll, vw = outer.clientWidth, pad = 10;
+    const x = frame * fw;
+    if (x < outer.scrollLeft + pad) outer.scrollLeft = Math.max(0, x - pad);
+    else if (x + fw > outer.scrollLeft + vw - pad) outer.scrollLeft = x + fw - vw + pad;
   }
 }
