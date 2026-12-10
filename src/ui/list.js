@@ -172,6 +172,8 @@ export class EffectList {
         frame: 0, acc: 0, hold: 0,
         visible: false, anim: false, ratio: 0, top: 0,
         slow: false, cost: 0,
+        frameCov: null, steps0: null, posterFrame: undefined,
+        holdAt: undefined, playRate: 0, playTotal: 0,
       };
       el._row = r;
       this.rows.push(r);
@@ -195,8 +197,12 @@ export class EffectList {
       r.sheet = null;
       r.buf = null;
       r.steps = null;
+      r.steps0 = null;
+      r.frameCov = null;
       r.sheetDone = 0;
       r.sheetTotal = 0;
+      r.playTotal = 0;
+      r.playFrom = 0;
       r.frame = 0;
       r.acc = 0;
       r.hold = 0;
@@ -261,18 +267,10 @@ export class EffectList {
     r.steps = steps;
     r.sheetTotal = count;
     r.sheetDone = 0;
-    // 播放头走的是"表内帧"，速率要按抽帧比例折算，一轮的时长才和原特效一致
+    r.playTotal = count;
+    r.playFrom = 0;
+    r.steps0 = steps; // 建表完成后定播放范围时还要用
     r.playRate = (r.inst.fps * count) / Math.max(1, frames);
-    // 单次特效播完停在哪一帧：停在海报（代表帧）上，而不是空空的末帧
-    let hf = count - 1;
-    if (r.posterFrame !== undefined) {
-      let bd = Infinity;
-      for (let i = 0; i < count; i++) {
-        const d = Math.abs(steps[i] - r.posterFrame);
-        if (d < bd) { bd = d; hf = i; }
-      }
-    }
-    r.holdAt = hf;
     r.buf = new ImageData(w * count, h);
     return true;
   }
@@ -290,6 +288,9 @@ export class EffectList {
     for (let y = 0; y < h; y++) {
       dst.set(data.subarray(y * rowBytes, y * rowBytes + rowBytes), (y * w * r.sheetTotal + i * w) * 4);
     }
+    // 顺手记下这一帧的内容量：建完表就能知道尾部哪几帧其实已经散尽
+    if (!r.frameCov) r.frameCov = new Float64Array(r.sheetTotal);
+    r.frameCov[i] = coverage(data);
     r.sheetDone++;
     this._adapt(r, performance.now() - t0);
 
@@ -301,11 +302,43 @@ export class EffectList {
       r.sheet.getContext('2d').putImageData(r.buf, 0, 0);
       r.buf = null;
       r.steps = null;
+      this._finishSheet(r);
       // 从海报帧开始播，避免"好看的海报 → 突然跳到空帧"的闪烁
       r.frame = r.holdAt || 0;
       this._blit(r);
     }
     return r.sheetDone < r.sheetTotal;
+  }
+
+  /** 表建好后定播放范围：掐掉两端空帧，单次特效停在代表帧 */
+  _finishSheet(r) {
+    const cov = r.frameCov;
+    const total = r.sheetTotal;
+    let lo = 0, hi = total - 1; // hi 为开区间上界（含）
+    if (cov) {
+      let peak = 0;
+      for (let i = 0; i < total; i++) if (cov[i] > peak) peak = cov[i];
+      const eps = peak * 0.06;
+      // 两端都裁：首帧为空时（如弧光斩 f0 是纯黑）循环回去会闪一下空白
+      while (lo < hi && cov[lo] < eps) lo++;
+      while (hi > lo && cov[hi] < eps) hi--;
+    }
+    r.playFrom = lo;
+    r.playTotal = hi - lo + 1;
+
+    // 停在内容最多（或最接近海报帧）的那一帧，别停在空画面上
+    let best = lo;
+    if (cov) for (let i = lo; i <= hi; i++) if (cov[i] > cov[best]) best = i;
+    if (r.posterFrame !== undefined) {
+      let bd = Infinity;
+      for (let i = lo; i <= hi; i++) {
+        const d = Math.abs(r.steps0[i] - r.posterFrame);
+        if (d < bd) { bd = d; best = i; }
+      }
+    }
+    r.holdAt = best;
+    r.frameCov = null;
+    r.steps0 = null;
   }
 
   /** 精灵表就绪后，把当前帧贴到画布 */
@@ -314,7 +347,11 @@ export class EffectList {
     // 尺寸以精灵表为准：实例可能在降级后换过，按旧实例取源区域会越界
     const w = r.canvas.width, h = r.canvas.height;
     const f = Math.min(r.frame % r.sheetTotal, r.sheetDone - 1);
+    // 精灵表帧是带透明度的，必须整块替换而不是叠加；
+    // 用 copy 模式一次搞定，比 clearRect + drawImage 少一次全画布填充
+    r.ctx.globalCompositeOperation = 'copy';
     r.ctx.drawImage(r.sheet, f * w, 0, w, h, 0, 0, w, h);
+    r.ctx.globalCompositeOperation = 'source-over';
   }
 
   /** 单帧太贵就降一档分辨率重来 */
@@ -559,22 +596,24 @@ export class EffectList {
         if (r.hold > 0) continue;
         r.hold = 0;
         r.acc = 0;
-        r.frame = 0;
+        r.frame = r.playFrom || 0;
         this._blit(r);
       } else {
         r.acc += dt * (r.playRate || r.inst.fps);
         if (r.acc >= 1) {
           const steps = Math.floor(r.acc);
           r.acc %= 1;
+          const from = r.playFrom || 0;
+          const total = r.playTotal || r.sheetTotal;
           let f = r.frame + steps;
-          if (f >= r.sheetTotal) {
+          if (f >= from + total) {
             if (r.inst.hold > 0) {
               // 停在代表帧上（末帧通常是散尽的空白），停够 hold 再播下一轮
-              f = r.holdAt !== undefined ? r.holdAt : r.sheetTotal - 1;
+              f = r.holdAt !== undefined ? r.holdAt : from + total - 1;
               r.acc = 0;
               r.hold = r.inst.hold;
             } else {
-              f %= r.sheetTotal;
+              f = from + ((f - from) % total);
             }
           }
           r.frame = f;
