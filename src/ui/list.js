@@ -16,7 +16,7 @@ const THUMB_SLOW = 64; // 逐帧很重的特效再降一档
 const MAX_SHEET_FRAMES = 12; // 精灵表最多抽这么多帧
 const WARM = 240; // 视口外仅预热一帧海报的距离
 const TICK_MS = 1000 / 30; // 缩略图目标帧率（贴图很便宜，30fps 更顺滑）
-const BUDGET_MS = 5; // 每个空闲回调用于预渲染的时间预算
+const BUDGET_MS = 12; // 每个空闲回调用于预渲染的时间预算（一张海报约 3~10ms，够做两三张）
 const TICK_BUDGET = 6; // 单帧播放的时间预算
 const SCROLL_QUIET = 130; // 滚动停下多久后恢复绘制
 const MAX_ANIM = 30; // 同时播放动画的缩略图上限（只算屏幕内，贴图很便宜）
@@ -24,9 +24,10 @@ const PICK_MS = 120; // 挑选动画卡的最小间隔
 
 /** 统计一帧里有多少不透明像素，用来给海报挑更有内容的帧 */
 function coverage(data) {
-  let n = 0;
-  for (let i = 3; i < data.length; i += 4) if (data[i] > 8) n++;
-  return n;
+  // 用"不透明像素的总量"而不是个数：更能代表这一帧里有多少看得见的内容
+  let s = 0;
+  for (let i = 3; i < data.length; i += 4) if (data[i] > 8) s += data[i];
+  return s;
 }
 
 export class EffectList {
@@ -226,17 +227,21 @@ export class EffectList {
     if (b.bottom < -WARM || b.top > (window.innerHeight || 900) + WARM) return true;
     const t0 = performance.now();
     const inst = r.inst, n = inst.frames;
-    // 单次特效挑靠后的高光帧；循环特效在首帧与 35% 处选内容更多的一张
-    let fr = inst.renderFrame(inst.loop ? 0 : Math.round((n - 1) * 0.65));
-    r.image.data.set(fr.data);
-    let best = coverage(r.image.data);
-    if (inst.loop && n > 2 && performance.now() - t0 < 8) {
-      const alt = Math.round((n - 1) * 0.35);
-      const fr2 = inst.renderFrame(alt);
-      const s2 = coverage(fr2.data);
-      if (s2 > best) r.image.data.set(fr2.data);
+    // 候选帧等距取几张，选内容最多的一张当海报 —— 固定取 65% 会挑到
+    // 已经散尽的空帧（闪光/爆炸类的缩略图几乎全黑），观感上就像"预览错了"
+    const ks = n <= 4
+      ? Array.from({ length: n }, (_, i) => i)
+      : (inst.loop ? [0, 0.2, 0.4, 0.6, 0.8] : [0.15, 0.3, 0.45, 0.6, 0.8])
+        .map((k) => Math.round((n - 1) * k));
+    let bestC = -1, bestF = ks[0];
+    for (const f of ks) {
+      const fr = inst.renderFrame(f);
+      const c = coverage(fr.data);
+      if (c > bestC) { bestC = c; bestF = f; r.image.data.set(fr.data); }
+      if (performance.now() - t0 > 9) break; // 贵的特效至少保住一张，不再多比较
     }
     r.ctx.putImageData(r.image, 0, 0);
+    r.posterFrame = bestF;
     r.poster = true;
     this._adapt(r, performance.now() - t0);
     return true;
@@ -256,6 +261,18 @@ export class EffectList {
     r.steps = steps;
     r.sheetTotal = count;
     r.sheetDone = 0;
+    // 播放头走的是"表内帧"，速率要按抽帧比例折算，一轮的时长才和原特效一致
+    r.playRate = (r.inst.fps * count) / Math.max(1, frames);
+    // 单次特效播完停在哪一帧：停在海报（代表帧）上，而不是空空的末帧
+    let hf = count - 1;
+    if (r.posterFrame !== undefined) {
+      let bd = Infinity;
+      for (let i = 0; i < count; i++) {
+        const d = Math.abs(steps[i] - r.posterFrame);
+        if (d < bd) { bd = d; hf = i; }
+      }
+    }
+    r.holdAt = hf;
     r.buf = new ImageData(w * count, h);
     return true;
   }
@@ -284,6 +301,8 @@ export class EffectList {
       r.sheet.getContext('2d').putImageData(r.buf, 0, 0);
       r.buf = null;
       r.steps = null;
+      // 从海报帧开始播，避免"好看的海报 → 突然跳到空帧"的闪烁
+      r.frame = r.holdAt || 0;
       this._blit(r);
     }
     return r.sheetDone < r.sheetTotal;
@@ -316,6 +335,9 @@ export class EffectList {
     r.sheetDone = 0;
     r.sheetTotal = 0;
     r.poster = false;
+    r.posterFrame = undefined;
+    r.holdAt = undefined;
+    r.playRate = 0;
     r.size = 0;
     r.acc = 0;
     r.hold = 0;
@@ -401,7 +423,22 @@ export class EffectList {
       for (const r of this.rows) r.picked = false;
       this.vis = [];
     }
+    // 刚进屏幕还没海报的卡立刻补一张：快滚时也不留白格
+    this._posterNow();
     this._kick0();
+  }
+
+  /** 屏幕内还没海报的卡同步补画（限时限张），剩下的交给空闲队列 */
+  _posterNow() {
+    if (this.paused || !this.motion || document.hidden) return;
+    const t0 = performance.now();
+    const need = [];
+    for (const r of this.rows) if (r.anim && !r.poster) need.push(r);
+    if (need.length > 1) need.sort((a, b) => a.top - b.top);
+    for (const r of need) {
+      this._poster(r);
+      if (performance.now() - t0 > 14) return;
+    }
   }
 
   _kick0() {
@@ -432,7 +469,6 @@ export class EffectList {
     if (this.paused || document.hidden || this.pumpId) return;
     this.pumpId = this.idle((dl) => {
       this.pumpId = 0;
-      window.__ric=(window.__ric||0)+1; window.__ricT=dl&&dl.timeRemaining&&dl.timeRemaining();
       this._pumpStep();
     });
   }
@@ -445,8 +481,7 @@ export class EffectList {
 
   _pumpStep() {
     if (this.paused || document.hidden) return;
-    // 滚动中先等等；滚动停下后 scroll 监听的计时器会把预渲染重新排上
-    if (performance.now() < this.scrollUntil) return;
+    const scrolling = performance.now() < this.scrollUntil;
     this.dirty = false;
 
     const t0 = performance.now();
@@ -461,8 +496,7 @@ export class EffectList {
       if (this._poster(r)) did = true;
       if (over()) { cut = true; break; }
     }
-
-    // 2) 预热区海报：滚进视口时已经有画面
+    // 2) 预热区海报：滚进视口时已经有画面（滚动中也要补，否则快滚会留下一片空白卡）
     if (!cut) {
       for (const r of this.rows) {
         if (r.anim || !r.visible || r.poster) continue;
@@ -471,8 +505,9 @@ export class EffectList {
       }
     }
 
-    // 3) 只给入选的少量卡片补精灵表，屏幕外的卡绝不参与运算
-    if (!cut && this.motion && !this.reduceMotion && this.vis.length) {
+    // 3) 只给入选的少量卡片补精灵表，屏幕外的卡绝不参与运算；
+    //    滚动中先不建表，把算力让给海报和滚动本身
+    if (!scrolling && !cut && this.motion && !this.reduceMotion && this.vis.length) {
       const n = this.vis.length;
       const start = this.buildCursor % n;
       for (let k = 0; k < n; k++) {
@@ -485,7 +520,7 @@ export class EffectList {
     }
 
     // 只要这一轮做了事、或因预算被截断，就继续排下一轮
-    if ((did || cut) && performance.now() >= this.scrollUntil) this._pump();
+    if (did || cut) this._pump();
   }
 
   _tick(now) {
@@ -527,14 +562,15 @@ export class EffectList {
         r.frame = 0;
         this._blit(r);
       } else {
-        r.acc += dt * r.inst.fps;
+        r.acc += dt * (r.playRate || r.inst.fps);
         if (r.acc >= 1) {
           const steps = Math.floor(r.acc);
           r.acc %= 1;
           let f = r.frame + steps;
           if (f >= r.sheetTotal) {
             if (r.inst.hold > 0) {
-              f = r.sheetTotal - 1;
+              // 停在代表帧上（末帧通常是散尽的空白），停够 hold 再播下一轮
+              f = r.holdAt !== undefined ? r.holdAt : r.sheetTotal - 1;
               r.acc = 0;
               r.hold = r.inst.hold;
             } else {
