@@ -87,13 +87,16 @@ export class Surface {
     const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(this.w - 1, Math.ceil(cx + R));
     const y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(this.h - 1, Math.ceil(cy + R));
     const ir = 1 / R, r = col[0], g = col[1], b = col[2];
+    const pow2 = power === 2; // 最常用的情况用乘法，省掉逐像素 Math.pow
     for (let py = y0; py <= y1; py++) {
       const dy = py + 0.5 - cy;
       for (let px = x0; px <= x1; px++) {
         const dx = px + 0.5 - cx;
         const d = Math.sqrt(dx * dx + dy * dy) * ir;
         if (d >= 1) continue;
-        const v = d <= 0 ? 1 : Math.pow(1 - d, power);
+        let v;
+        if (pow2) { const t = 1 - d; v = t * t; }
+        else v = d <= 0 ? 1 : Math.pow(1 - d, power);
         this.addPx(px, py, r, g, b, v * intensity);
       }
     }

@@ -12,10 +12,11 @@
   "homepage": "https://timeree.github.io/effect-lab/",
   "bugs": "https://github.com/Timeree/effect-lab/issues",
   "scripts": {
+    "dev": "node tools/build.mjs && node server.mjs",
     "start": "node server.mjs",
     "check": "node tools/check.mjs",
     "sheets": "node tools/render-sheets.mjs",
-    "build": "node tools/build-standalone.mjs"
+    "build": "node tools/build.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

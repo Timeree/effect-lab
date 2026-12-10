@@ -1,6 +1,6 @@
 // 像素特效实验室 · 网页入口
-// 这里只做界面：列表浏览、弹窗大屏预览、调参、导出；所有特效算法都在 src/effects/** 里。
-import { CATEGORIES, CATEGORY_MAP, listEffects, createEffect, ADVANCED_SCHEMA } from '../core/index.js';
+// 界面层：列表浏览、大屏预览、调参、收藏、导出；算法全部在 src/effects/**。
+import { CATEGORIES, CATEGORY_MAP, listEffects, ADVANCED_SCHEMA } from '../core/index.js';
 import '../effects/index.js';
 import { $, $$, h, toast } from './dom.js';
 import { buildControls } from './controls.js';
@@ -9,32 +9,40 @@ import { SheetView } from './sheet.js';
 import { EffectList } from './list.js';
 import { exportSheet, exportFrame, exportJSON, exportBatch } from './exporter.js';
 
-const STORE_KEY = 'pixel-vfx-lab:v1';
+const STORE_KEY = 'pixel-vfx-lab:v2';
 const effects = listEffects();
 const byId = new Map(effects.map((d) => [d.id, d]));
 
-// ---------- 状态（按特效保存参数，刷新后仍在） ----------
+// ---------- 状态（按特效保存参数与收藏，刷新后仍在） ----------
 function loadState() {
   try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; }
 }
 const state = loadState();
 state.params = state.params || {};
+state.favs = Array.isArray(state.favs) ? state.favs : [];
 state.category = state.category || 'all';
-if (state.category !== 'all' && !CATEGORY_MAP.has(state.category)) state.category = 'all'; // 分类被移除后的兜底
+if (state.category !== 'all' && state.category !== 'fav' && !CATEGORY_MAP.has(state.category)) state.category = 'all';
 state.bg = state.bg || 'grid';
 state.blend = state.blend || 'normal';
 state.loopPlayback = state.loopPlayback !== false;
 if (!byId.has(state.effectId)) state.effectId = effects[0] ? effects[0].id : null;
 
+const favSet = new Set(state.favs);
+const isFav = (id) => favSet.has(id);
+
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* 隐私模式下忽略 */ }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* 隐私模式忽略 */ }
 }
 
+// 高级参数的默认值（与 EffectInstance 内部一致），避免为取默认值而实例化特效
 function defaultParams(def) {
-  const inst = createEffect(def);
-  return { ...inst.p, ...inst.adv };
+  return {
+    ...def.params,
+    seed: 1, size: 64, zoom: 1, frames: def.frames || 12,
+    speed: 1, repeat: 1, loop: def.loop, scale: 1, alphaLevels: 0,
+    ...def.post,
+  };
 }
-
 function paramsOf(id) {
   return { ...defaultParams(byId.get(id)), ...(state.params[id] || {}) };
 }
@@ -43,8 +51,9 @@ function paramsOf(id) {
 const el = {
   search: $('#search'), count: $('#count'), catBar: $('#cat-bar'), list: $('#list'),
   modal: $('#modal'), title: $('#fx-title'), desc: $('#fx-desc'), chips: $('#fx-chips'),
-  wrap: $('#canvas-wrap'), canvas: $('#preview'), hint: $('#hint'),
-  play: $('#btn-play'), prev: $('#btn-prev'), next: $('#btn-next'), scrub: $('#scrub'), frameLabel: $('#frame-label'), loop: $('#chk-loop'),
+  fav: $('#btn-fav'), wrap: $('#canvas-wrap'), canvas: $('#preview'), hint: $('#hint'),
+  play: $('#btn-play'), prev: $('#btn-prev'), next: $('#btn-next'), scrub: $('#scrub'),
+  frameLabel: $('#frame-label'), loop: $('#chk-loop'),
   sheetInfo: $('#sheet-info'), quickParams: $('#quick-params'),
   fxParams: $('#fx-params'), fxMore: $('#fx-more'), advParams: $('#adv-params'),
   foldMore: $('#fold-more'), moreCount: $('#more-count'), advSummary: $('#adv-summary'),
@@ -54,40 +63,86 @@ const player = new Player(el.canvas, el.wrap, onFrame);
 const sheet = new SheetView($('#sheet-scroll'), $('#sheet-inner'), $('#sheet'), $('#sheet-cursor'),
   (f) => { player.playing = false; player.seek(f); },
   (info) => { el.sheetInfo.textContent = info || ''; });
-const list = new EffectList(el.list, paramsOf, open);
+const list = new EffectList(el.list, {
+  getParams: paramsOf,
+  onOpen: open,
+  isFav,
+  onFav: toggleFav,
+});
 
 let fxControls = null, moreControls = null, advControls = null, quickControls = null;
 
-// 尺寸 / 帧数提到导出按钮上方,其余高级参数留在右侧折叠里
+// 尺寸 / 帧数放在导出按钮上方，其余高级参数留在右侧折叠里
 const QUICK_ADV_KEYS = ['size', 'frames'];
 const quickAdvSchema = ADVANCED_SCHEMA.filter((f) => QUICK_ADV_KEYS.includes(f.key));
 const advSchema = ADVANCED_SCHEMA.filter((f) => !QUICK_ADV_KEYS.includes(f.key));
 
-// ---------- 列表页 ----------
+// ---------- 左侧分类 ----------
 function renderCats() {
   const counts = new Map();
   for (const d of effects) counts.set(d.category, (counts.get(d.category) || 0) + 1);
-  const chip = (id, name, color, n) =>
-    h('button', { class: 'cat-chip' + (state.category === id ? ' on' : ''), onclick: () => { state.category = id; save(); renderCats(); renderList(); } },
-      color ? h('span', { class: 'cat-dot', style: `background:${color}` }) : null,
-      name,
-      h('b', { text: String(n) }));
-  el.catBar.replaceChildren(
-    chip('all', '全部', null, effects.length),
-    ...CATEGORIES.filter((c) => counts.get(c.id)).map((c) => chip(c.id, c.name, c.color, counts.get(c.id)))
-  );
+
+  const item = (id, name, color, n, star) => {
+    const on = state.category === id;
+    return h('button', {
+      class: 'nav-item' + (on ? ' on' : ''),
+      'data-cat': id,
+      onclick: () => { state.category = id; save(); renderCats(); renderList(); },
+    },
+      star ? h('span', { class: 'nav-star', text: '★' })
+        : color ? h('span', { class: 'nav-dot', style: `background:${color}` })
+        : h('span', { class: 'nav-dot', style: 'background:#3a4048' }),
+      h('span', { class: 'nav-name', text: name }),
+      h('span', { class: 'nav-count', text: String(n) }));
+  };
+
+  const nodes = [item('all', '全部', null, effects.length)];
+  if (favSet.size) nodes.push(item('fav', '收藏', null, favSet.size, true));
+  for (const c of CATEGORIES) {
+    const n = counts.get(c.id);
+    if (n) nodes.push(item(c.id, c.name, c.color, n));
+  }
+  el.catBar.replaceChildren(...nodes);
 }
 
 function visibleEffects() {
   const q = el.search.value.trim().toLowerCase();
-  if (q) return effects.filter((d) => d.name.toLowerCase().includes(q) || d.id.includes(q) || (d.desc || '').toLowerCase().includes(q));
-  return effects.filter((d) => state.category === 'all' || d.category === state.category);
+  if (q) {
+    return effects.filter((d) =>
+      d.name.toLowerCase().includes(q) || d.id.includes(q) || (d.desc || '').toLowerCase().includes(q));
+  }
+  if (state.category === 'fav') return effects.filter((d) => favSet.has(d.id));
+  if (state.category === 'all') return effects;
+  return effects.filter((d) => d.category === state.category);
 }
 
 function renderList() {
   const items = visibleEffects();
   list.setItems(items);
   el.count.textContent = `${items.length} / ${effects.length}`;
+}
+
+// ---------- 收藏 ----------
+function syncFavBtn() {
+  const def = byId.get(state.effectId);
+  const on = !!def && favSet.has(def.id);
+  el.fav.textContent = on ? '★' : '☆';
+  el.fav.classList.toggle('on', on);
+  el.fav.title = on ? '取消收藏（F）' : '收藏（F）';
+}
+
+function toggleFav(id) {
+  if (!id) return;
+  if (favSet.has(id)) favSet.delete(id); else favSet.add(id);
+  const wasFavView = state.category === 'fav';
+  state.favs = [...favSet];
+  if (favSet.size === 0 && wasFavView) state.category = 'all';
+  save();
+  list.setFav(id, isFav(id));
+  renderCats();
+  if (wasFavView) renderList();
+  if (id === state.effectId) syncFavBtn();
+  toast(favSet.has(id) ? '已收藏' : '已取消收藏', 1200);
 }
 
 // ---------- 弹窗 ----------
@@ -105,7 +160,7 @@ function open(id) {
   save();
 }
 
-// 用 hash 记录当前特效（可分享 / 刷新还原）；file:// 下部分浏览器禁止 replaceState，退化为直接改 hash
+// 用 hash 记录当前特效（可分享 / 刷新还原）
 function setHash(hash) {
   try {
     history.replaceState(null, '', hash ? '#' + hash : location.pathname + location.search);
@@ -119,14 +174,16 @@ function close() {
   el.modal.classList.add('hidden');
   document.body.classList.remove('modal-open');
   player.stop();
+  sheet.clear();
   list.resume();
   list.refresh(state.effectId);
   setHash('');
+  document.title = '特效实验室 · Effect Lab';
 }
 
 function currentDef() { return byId.get(state.effectId); }
 
-// 默认只显示颜色 / 样式 / 开关和第一个数值，其余收进"更多参数"
+// 默认只显示颜色 / 样式 / 开关和第一个数值，其余收进「更多参数」
 function splitSchema(schema) {
   const primary = [], more = [];
   let hasNumeric = false;
@@ -145,6 +202,8 @@ function select(def) {
   el.title.textContent = def.name;
   el.desc.textContent = def.desc || '';
   el.hint.textContent = def.interactive ? def.interactive.hint || '移动鼠标进行交互' : '';
+  document.title = `${def.name} · 特效实验室`;
+
   const { primary, more } = splitSchema(def.schema);
   fxControls = buildControls(el.fxParams, primary, p, onParam);
   moreControls = buildControls(el.fxMore, more, p, onParam);
@@ -154,6 +213,7 @@ function select(def) {
   el.moreCount.textContent = more.length ? `${more.length} 项` : '';
   updateChips();
   updateAdvSummary(p);
+  syncFavBtn();
   sheet.set(def, p);
   syncTransport();
 }
@@ -163,7 +223,9 @@ function updateChips() {
   if (!def || !inst) return;
   const cat = CATEGORY_MAP.get(def.category);
   const chips = [
-    h('span', { class: 'chip cat', style: `background:${cat ? cat.color : '#888'}`, text: cat ? cat.name : def.category }),
+    h('span', { class: 'chip cat' },
+      h('span', { class: 'nav-dot', style: `background:${cat ? cat.color : '#888'}` }),
+      cat ? cat.name : def.category),
     h('span', { class: 'chip mono', text: def.id }),
     h('span', { class: 'chip mono', text: `${inst.w}×${inst.h}` }),
     h('span', { class: 'chip mono', text: `${inst.frames} 帧 · ${inst.fps.toFixed(1)} fps` }),
@@ -228,9 +290,9 @@ function setBlend(blend) {
 }
 
 // ---------- 随机 / 重置 ----------
-function hslHex(h, s, l) {
+function hslHex(hue, s, l) {
   const f = (n) => {
-    const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l);
+    const k = (n + hue * 12) % 12, a = s * Math.min(l, 1 - l);
     return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
   };
   const v = (x) => Math.round(x * 255).toString(16).padStart(2, '0');
@@ -249,8 +311,7 @@ function randomize() {
       else p[f.key] = hslHex(base + (Math.random() - 0.5) * 0.12, 1, 0.5 + Math.random() * 0.1);
     } else if (f.type === 'range') {
       const step = f.step || 0.01;
-      p[f.key] = Math.round((f.min + Math.random() * (f.max - f.min)) / step) * step;
-      p[f.key] = Number(p[f.key].toFixed(4));
+      p[f.key] = Number((Math.round((f.min + Math.random() * (f.max - f.min)) / step) * step).toFixed(4));
     } else if (f.type === 'int') p[f.key] = Math.round(f.min + Math.random() * (f.max - f.min));
     else if (f.type === 'select') p[f.key] = f.options[Math.floor(Math.random() * f.options.length)][0];
     else if (f.type === 'bool') p[f.key] = Math.random() < 0.5;
@@ -273,6 +334,11 @@ function reset() {
   if (!def) return;
   delete state.params[def.id];
   select(def);
+}
+
+function shuffle() {
+  if (!effects.length) return;
+  open(effects[Math.floor(Math.random() * effects.length)].id);
 }
 
 // ---------- 导出 ----------
@@ -302,7 +368,8 @@ async function doExportAll() {
   const btn = $('#btn-export-all');
   btn.disabled = true;
   try {
-    await exportBatch(items.map((def) => ({ def, params: paramsOf(def.id) })), (n, total, name) => toast(`批量导出 ${n} / ${total}：${name}`, 5000));
+    await exportBatch(items.map((def) => ({ def, params: paramsOf(def.id) })),
+      (n, total, name) => toast(`批量导出 ${n} / ${total}：${name}`, 5000));
     toast(`已导出 ${items.length} 个图集（浏览器可能询问是否允许批量下载）`, 3200);
   } catch (e) {
     console.error(e);
@@ -315,6 +382,8 @@ async function doExportAll() {
 // ---------- 事件 ----------
 el.modal.addEventListener('click', (e) => { if (e.target === el.modal) close(); });
 $('#btn-close').addEventListener('click', close);
+el.fav.addEventListener('click', () => toggleFav(state.effectId));
+$('#btn-shuffle').addEventListener('click', shuffle);
 $('#bg-switch').addEventListener('click', (e) => {
   const v = e.target.dataset.bg;
   if (v) setBg(v);
@@ -328,7 +397,6 @@ el.prev.addEventListener('click', () => { player.playing = false; player.seek(pl
 el.next.addEventListener('click', () => { player.playing = false; player.seek(player.frame + 1); });
 el.scrub.addEventListener('input', () => { player.playing = false; player.seek(Number(el.scrub.value)); });
 el.loop.addEventListener('change', () => { state.loopPlayback = el.loop.checked; player.loopPlayback = state.loopPlayback; save(); });
-el.search.addEventListener('input', renderList);
 $('#btn-random').addEventListener('click', randomize);
 $('#btn-reset').addEventListener('click', reset);
 $('#btn-export').addEventListener('click', doExportSheet);
@@ -336,15 +404,33 @@ $('#btn-export-frame').addEventListener('click', doExportFrame);
 $('#btn-export-json').addEventListener('click', doExportJSON);
 $('#btn-export-all').addEventListener('click', doExportAll);
 
+// 搜索输入防抖，避免每敲一个字就重建整张列表
+let searchTimer = 0;
+el.search.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(renderList, 110);
+});
+
 window.addEventListener('keydown', (e) => {
-  if (el.modal.classList.contains('hidden')) return;
+  const modalOpen = !el.modal.classList.contains('hidden');
   const tag = (e.target.tagName || '').toLowerCase();
+  const typing = tag === 'input' || tag === 'select' || tag === 'textarea';
+
+  if (!modalOpen) {
+    if (typing) return;
+    if (e.key === '/') { e.preventDefault(); el.search.focus(); }
+    else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); shuffle(); }
+    return;
+  }
+
   if (e.key === 'Escape') { close(); return; }
-  if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+  if (typing) return;
   if (e.code === 'Space') { e.preventDefault(); player.toggle(); }
   else if (e.code === 'ArrowLeft') { e.preventDefault(); player.playing = false; player.seek(player.frame - 1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); player.playing = false; player.seek(player.frame + 1); }
+  else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFav(state.effectId); }
 });
+
 window.addEventListener('hashchange', () => {
   const id = decodeURIComponent(location.hash.slice(1));
   if (byId.has(id) && (el.modal.classList.contains('hidden') || id !== state.effectId)) open(id);
@@ -355,5 +441,6 @@ renderCats();
 setBg(state.bg);
 setBlend(state.blend);
 renderList();
+syncFavBtn();
 const hashId = decodeURIComponent(location.hash.slice(1));
 if (byId.has(hashId)) open(hashId);

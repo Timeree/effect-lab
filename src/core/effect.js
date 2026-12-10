@@ -17,6 +17,8 @@ const FIT_ZOOM = 0.3; // 探针视野 ≈ ±3.3，足以看到大幅超出画面
 const FIT_MAX = 2; // 最多拉远到 2 倍，确保冲击波这类大范围内容也能完整入画
 const FIT_MARGIN = 1.12; // 留一点边（含泛光的扩散），防止量化后仍被切到
 const FIT_ALPHA = 0.02; // 低于此透明度的像素视为不可见（忽略极淡的光晕尾巴）
+const FIT_PROBE = 40; // 探针长边像素数（越小量测越快）
+const FIT_FRAMES = 4; // 探针最多采样几帧
 let FIT_PROBING = false; // 防止量测时递归再次量测
 const FIT_CACHE = new Map(); // 同一组参数只需量测一次
 /** 一次性爆发型分类播完一轮后停在末帧的秒数（开火/闪光很短，爆炸/冲击波留长一点） */
@@ -106,9 +108,11 @@ export class EffectInstance {
   /**
    * @param def    defineEffect() 的返回值
    * @param params 特效专属参数 + 高级参数（seed/size/zoom/frames/speed/repeat/loop/scale/levels/dither/bloom）
+   * @param opts   { fit: false } 可跳过自动取景量测（缩略图等场景，省掉昂贵的探针渲染）
    */
-  constructor(def, params = {}) {
+  constructor(def, params = {}, opts = {}) {
     this.def = def;
+    this.opts = opts;
     this.p = { ...def.params };
     this.aim = { active: false, x: 0, y: 0, angle: 0 };
     this.configure(params);
@@ -117,7 +121,8 @@ export class EffectInstance {
   /** 更新参数（任意子集），会按 schema 钳制取值并重新初始化 */
   configure(params = {}) {
     const def = this.def;
-    const schemaMap = new Map(def.schema.map((f) => [f.key, f]));
+    // schema 映射只建一次（拖动滑杆时 configure 会被高频调用）
+    const schemaMap = def._schemaMap || (def._schemaMap = new Map(def.schema.map((f) => [f.key, f])));
     for (const [k, v] of Object.entries(params)) {
       if (k in def.params) {
         const f = schemaMap.get(k);
@@ -143,12 +148,13 @@ export class EffectInstance {
       if (f.max !== undefined) val = Math.min(f.max, val);
       A[f.key] = f.type === 'int' ? Math.round(val) : val;
     }
-    this._setup();
+    this._setup(true);
     return this;
   }
 
-  _setup() {
+  _setup(reuseFit = false) {
     const A = this.adv, def = this.def;
+    const prevFit = this.fit;
     const m = Math.max(def.aspect[0], def.aspect[1]);
     this.w = Math.max(4, Math.round((A.size * def.aspect[0]) / m));
     this.h = Math.max(4, Math.round((A.size * def.aspect[1]) / m));
@@ -170,7 +176,8 @@ export class EffectInstance {
     this.ctx = new Context(this);
     if (def.init) def.init(this.ctx);
     // 自动取景：内容超出画面时拉远视野，保证不会被截断（声明 bleed 的特效除外）
-    this.fit = this._measureFit();
+    // 拖动参数时复用上一次的取景比例，避免每次 configure 都跑昂贵的探针渲染
+    this.fit = (reuseFit && prevFit) ? prevFit : this._measureFit();
     if (this.fit > 1) this.surface.setZoom(A.zoom / this.fit);
   }
 
@@ -180,11 +187,11 @@ export class EffectInstance {
    * 声明 bleed 的特效（满屏闪光、横贯画面的光束、飞过画面的弹道等）不参与。
    */
   _measureFit() {
-    if (this.def.bleed || FIT_PROBING) return 1;
+    if (this.def.bleed || FIT_PROBING || (this.opts && this.opts.fit === false)) return 1;
     const key = `${this.def.id}|${this.frames}|${this.seed}|${this.adv.bloom}|${JSON.stringify(this.p)}`;
     const cached = FIT_CACHE.get(key);
     if (cached !== undefined) return cached;
-    const long = 56;
+    const long = FIT_PROBE;
     const prop = Math.max(this.w, this.h);
     const pw = Math.max(8, Math.round((long * this.w) / prop));
     const ph = Math.max(8, Math.round((long * this.h) / prop));
@@ -199,7 +206,7 @@ export class EffectInstance {
       const unit = probe.unit, d = probe.data;
       const bloomR = Math.max(1, Math.min(pw, ph) / 20), bloomK = this.adv.bloom;
       // 帧数不多时逐帧量测，帧数多时均匀采样（含首末帧），避免漏掉峰值帧
-      const n = this.frames <= 16 ? this.frames : 12;
+      const n = this.frames <= FIT_FRAMES ? this.frames : FIT_FRAMES;
       for (let k = 0; k < n; k++) {
         const f = n === 1 ? 0 : Math.round((k * (this.frames - 1)) / (n - 1));
         ctx.t = this.progress(f);
@@ -315,6 +322,6 @@ export class EffectInstance {
 }
 
 /** 便捷工厂 */
-export function createEffect(def, params) {
-  return new EffectInstance(def, params);
+export function createEffect(def, params, opts) {
+  return new EffectInstance(def, params, opts);
 }

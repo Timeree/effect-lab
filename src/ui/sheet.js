@@ -1,0 +1,132 @@
+// 图集预览：把逐帧横向排开的图集画出来，点击某一帧可跳转。
+// 逐帧增量渲染（空闲时间画一帧），重特效也不会卡住界面。
+import { createEffect } from '../core/index.js';
+
+const PREVIEW_SIZE = 40; // 图集预览的渲染尺寸（导出不受影响）
+
+export class SheetView {
+  constructor(scroll, inner, canvas, cursor, onSeek, onInfo) {
+    this.scroll = scroll;
+    this.inner = inner;
+    this.canvas = canvas;
+    this.cursor = cursor;
+    this.ctx = canvas.getContext('2d', { alpha: true });
+    this.onInfo = onInfo || null;
+    this.def = null;
+    this.params = null;
+    this.inst = null;
+    this.image = null;
+    this.k = 1;
+    this.timer = 0;
+    this.paintTimer = 0;
+    this.token = 0;
+    this.done = 0;
+    this.frame = 0;
+
+    canvas.addEventListener('click', (e) => {
+      if (!this.inst) return;
+      const r = canvas.getBoundingClientRect();
+      const f = Math.floor((e.clientX - r.left) / (this.inst.w * this.k));
+      if (f >= 0 && f < this.inst.total) onSeek(f % this.inst.frames);
+    });
+    new ResizeObserver(() => this._layout()).observe(scroll);
+  }
+
+  set(def, params) {
+    this.def = def;
+    this.params = { ...params };
+    this.schedule(180);
+  }
+
+  schedule(delay = 180) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this._idle(), delay);
+  }
+
+  _idle() {
+    const run = () => this.render();
+    if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 700 });
+    else setTimeout(run, 0);
+  }
+
+  render() {
+    if (!this.def) return;
+    // 图集预览只是缩略演示：限制尺寸并跳过自动取景探针
+    const inst = createEffect(this.def, { ...this.params, size: Math.min(this.params.size, PREVIEW_SIZE) }, { fit: false });
+    this.inst = inst;
+    const { w, h, total } = inst;
+    if (this.canvas.width !== w * total || this.canvas.height !== h) {
+      this.canvas.width = w * total;
+      this.canvas.height = h;
+    }
+    if (!this.frameImage || this.frameImage.width !== w || this.frameImage.height !== h) {
+      this.frameImage = new ImageData(w, h);
+    }
+    const m = Math.max(this.def.aspect[0], this.def.aspect[1]);
+    const sc = this.params.scale || 1;
+    const ew = Math.max(4, Math.round((this.params.size * this.def.aspect[0]) / m)) * sc;
+    const eh = Math.max(4, Math.round((this.params.size * this.def.aspect[1]) / m)) * sc;
+    this.info = `${w}×${h} px × ${total} 帧 → ${ew}×${eh} px`;
+    if (this.onInfo) this.onInfo(this.info);
+    this._layout();
+
+    this.token++;
+    this.done = 0;
+    this._paint(this.token);
+  }
+
+  _paint(token) {
+    if (token !== this.token || !this.inst) return;
+    const inst = this.inst, { w, h, total } = inst;
+    const start = performance.now();
+    let painted = false;
+    // 一个空闲时段尽量多画几帧，但单次不超过 10ms，重特效会自动让出主线程
+    while (this.done < total && performance.now() - start < 10) {
+      const fr = inst.renderFrame(this.done);
+      this.frameImage.data.set(fr.data);
+      this.ctx.putImageData(this.frameImage, this.done * w, 0);
+      this.done++;
+      painted = true;
+    }
+    if (this.done < total) {
+      const next = () => this._paint(token);
+      this.paintTimer = window.requestIdleCallback
+        ? window.requestIdleCallback(next, { timeout: 500 })
+        : setTimeout(next, 24);
+    }
+  }
+
+  clear() {
+    clearTimeout(this.timer);
+    if (this.paintTimer && window.cancelIdleCallback) window.cancelIdleCallback(this.paintTimer);
+    this.token++;
+    this.def = null;
+    this.params = null;
+    this.inst = null;
+    if (this.canvas.width) this.canvas.width = 0;
+    if (this.canvas.height) this.canvas.height = 0;
+    if (this.onInfo) this.onInfo('');
+  }
+
+  _layout() {
+    if (!this.inst) return;
+    const { w, h, total } = this.inst;
+    const avail = Math.max(80, this.scroll.clientWidth - 22);
+    let k = Math.min(avail / (w * total), 118 / h);
+    k = Math.max(k, 32 / w); // 太小就改为横向滚动
+    this.k = k;
+    this.canvas.style.width = Math.round(w * total * k) + 'px';
+    this.canvas.style.height = Math.round(h * k) + 'px';
+    this.setCursor(this.frame);
+  }
+
+  setCursor(frame) {
+    this.frame = frame;
+    if (!this.inst) return;
+    const { w, h } = this.inst;
+    const s = this.cursor.style;
+    s.left = Math.round(frame * w * this.k) + 'px';
+    s.width = Math.round(w * this.k) + 'px';
+    s.height = Math.round(h * this.k) + 'px';
+  }
+}

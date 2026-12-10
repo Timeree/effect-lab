@@ -3,57 +3,74 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0c0e13">
+  <meta name="theme-color" content="#060708">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="代码生成的 2D 俯视像素特效库 · 实时预览与逐帧图集导出">
   <title>特效实验室 · Effect Lab</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="css/lab.css">
+  <link rel="stylesheet" href="dist/lab.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo" aria-hidden="true"></span>
-      <b>特效实验室</b>
-    </div>
-    <div class="search">
-      <input id="search" type="search" placeholder="搜索特效…" autocomplete="off" aria-label="搜索特效">
-    </div>
-    <div class="count mono" id="count"></div>
-  </header>
+  <div class="app">
+    <aside class="rail">
+      <a class="brand" href="#" aria-label="特效实验室首页">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text"><b>特效实验室</b><i>Effect Lab</i></span>
+      </a>
 
-  <nav class="cat-bar" id="cat-bar" aria-label="特效分类"></nav>
+      <div class="rail-search">
+        <input id="search" type="search" placeholder="搜索特效" autocomplete="off" spellcheck="false" aria-label="搜索特效">
+        <kbd>/</kbd>
+      </div>
 
-  <main class="list" id="list"></main>
+      <nav class="rail-nav" id="cat-bar" aria-label="特效分类"></nav>
 
-  <!-- 大屏预览弹窗：预览 + 调参 + 导出 -->
-  <div class="modal hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="fx-title">
-    <div class="modal-card">
-      <header class="modal-head">
-        <div class="titles">
+      <div class="rail-foot">
+        <button class="ghost-btn" id="btn-shuffle" title="随机打开一个特效（R）">随机特效</button>
+        <span class="rail-count mono" id="count"></span>
+      </div>
+    </aside>
+
+    <main class="board">
+      <div class="grid" id="list"></div>
+      <footer class="board-foot">
+        <span>代码生成 · 参数可复现 · 逐帧导出</span>
+        <span class="mono">EFFECT&nbsp;LAB</span>
+      </footer>
+    </main>
+  </div>
+
+  <!-- 大屏预览：预览 + 调参 + 导出 -->
+  <div class="overlay hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="fx-title">
+    <div class="dialog">
+      <header class="dialog-head">
+        <div class="dialog-title">
           <h1 id="fx-title">—</h1>
           <p id="fx-desc"></p>
         </div>
         <div class="chips" id="fx-chips"></div>
-        <button class="btn icon close" id="btn-close" title="关闭（Esc）" aria-label="关闭">×</button>
+        <button class="icon-btn star-btn" id="btn-fav" title="收藏（F）" aria-label="收藏">☆</button>
+        <button class="icon-btn close-btn" id="btn-close" title="关闭（Esc）" aria-label="关闭">×</button>
       </header>
 
-      <div class="modal-body">
+      <div class="dialog-body">
         <section class="stage">
-          <div class="canvas-wrap bg-grid" id="canvas-wrap">
+          <div class="viewport bg-grid" id="canvas-wrap">
             <canvas id="preview"></canvas>
             <div class="hint" id="hint"></div>
           </div>
 
           <div class="transport">
-            <button class="btn icon" id="btn-play" data-state="pause" title="播放 / 暂停（空格）" aria-label="播放或暂停"></button>
-            <button class="btn icon" id="btn-prev" title="上一帧（←）" aria-label="上一帧">◀</button>
-            <button class="btn icon" id="btn-next" title="下一帧（→）" aria-label="下一帧">▶</button>
+            <button class="icon-btn" id="btn-play" data-state="pause" title="播放 / 暂停（空格）" aria-label="播放或暂停"></button>
+            <button class="icon-btn" id="btn-prev" title="上一帧（←）" aria-label="上一帧">◀</button>
+            <button class="icon-btn" id="btn-next" title="下一帧（→）" aria-label="下一帧">▶</button>
             <input id="scrub" type="range" min="0" max="1" value="0" step="1" aria-label="当前帧">
-            <span class="mono" id="frame-label">0 / 0</span>
+            <span class="mono frame-label" id="frame-label">0 / 0</span>
             <label class="check" title="播到末帧后从头再来"><input type="checkbox" id="chk-loop" checked> 循环</label>
             <span class="spacer"></span>
             <div class="seg small" id="bg-switch" role="group" aria-label="背景">
               <button data-bg="grid" class="on" title="透明网格">网格</button>
-              <button data-bg="dark" title="纯深色">深色</button>
+              <button data-bg="dark" title="纯黑">纯黑</button>
               <button data-bg="ground" title="游戏地面">地面</button>
               <button data-bg="light" title="浅色（检查暗色特效）">浅色</button>
             </div>
@@ -65,18 +82,18 @@
 
           <div class="quick-params" id="quick-params"></div>
 
-          <div class="export-bar">
-            <button class="btn primary" id="btn-export" title="导出横向逐帧 PNG 图集">导出 PNG 图集</button>
-            <button class="btn small" id="btn-export-frame" title="只导出当前这一帧">当前帧</button>
-            <button class="btn small" id="btn-export-json" title="导出尺寸、帧数、帧率等元数据">JSON</button>
-            <button class="btn small" id="btn-export-all" title="依次导出当前分类下所有特效的图集">批量导出本分类</button>
-            <span class="mono dim" id="sheet-info"></span>
+          <div class="export-row">
+            <button class="btn primary" id="btn-export" title="导出横向逐帧 PNG 图集">导出图集</button>
+            <button class="btn" id="btn-export-frame" title="只导出当前这一帧">当前帧</button>
+            <button class="btn" id="btn-export-json" title="导出尺寸、帧数、帧率等元数据">JSON</button>
+            <button class="btn" id="btn-export-all" title="依次导出当前分类下所有特效的图集">批量导出</button>
+            <span class="mono dim sheet-info" id="sheet-info"></span>
           </div>
 
-          <div class="sheet-scroll" id="sheet-scroll">
-            <div class="sheet-inner" id="sheet-inner">
+          <div class="filmstrip" id="sheet-scroll">
+            <div class="filmstrip-inner" id="sheet-inner">
               <canvas id="sheet"></canvas>
-              <div class="sheet-cursor" id="sheet-cursor"></div>
+              <div class="filmstrip-cursor" id="sheet-cursor"></div>
             </div>
           </div>
         </section>
@@ -86,8 +103,8 @@
             <div class="panel-head">
               <h2>参数</h2>
               <div class="panel-actions">
-                <button class="btn small" id="btn-random" title="随机当前特效的颜色与参数">随机</button>
-                <button class="btn small" id="btn-reset" title="恢复当前特效的默认参数">重置</button>
+                <button class="btn tiny" id="btn-random" title="随机当前特效的颜色与参数">随机</button>
+                <button class="btn tiny" id="btn-reset" title="恢复当前特效的默认参数">重置</button>
               </div>
             </div>
             <div id="fx-params" class="controls"></div>
@@ -107,7 +124,7 @@
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
-  <script type="module" src="src/web/app.js"></script>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script defer src="dist/app.js"></script>
 </body>
 </html>
