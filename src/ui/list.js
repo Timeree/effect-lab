@@ -1,12 +1,12 @@
 // 特效网格：缩略图卡片，懒加载 + 精灵表缓存 + 空闲预渲染。
 //
 // 性能要点：
-//   · 屏幕内的卡片才播动画，且最多 maxAnim 张（默认 8，触屏 4）；
+//   · 屏幕内的卡片才播动画，且最多 maxAnim 张（默认 30，触屏 12）；
 //   · 播放时只做 drawImage 贴精灵表，不再逐帧 renderFrame；
 //   · 精灵表在后台一次性合成为一张大 ImageData，仅上传一次，避免逐帧 putImageData；
-//   · 帧数多的特效做等距抽帧（上限 12 帧），缩略图看不出差别，成本却低一半；
+//   · 保留全帧，仅在精灵表幅宽超过 4096 时抽帧；
 //   · 预渲染跑在 requestIdleCallback 里，滚动 / 弹窗 / 页面隐藏时完全让路；
-//   · 只读取 IntersectionObserver 回调里的位置数据来挑选动画卡，不做布局查询。
+//   · IntersectionObserver 维护候选范围，停下滚动后再更新位置和卡片选择。
 import { createEffect, CATEGORY_MAP } from '../core/index.js';
 import { h } from './dom.js';
 
@@ -62,6 +62,16 @@ export class EffectList {
     this.dirty = false;
     this.slowTicks = 0;
     this.reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    if (this.motionQuery) {
+      const onMotionPreference = (e) => {
+        this.reduceMotion = e.matches;
+        this._kick();
+        this._pumpSoon();
+      };
+      if (this.motionQuery.addEventListener) this.motionQuery.addEventListener('change', onMotionPreference);
+      else if (this.motionQuery.addListener) this.motionQuery.addListener(onMotionPreference);
+    }
     const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     this.thumb = coarse ? THUMB_COARSE : THUMB;
     this.maxAnim = coarse ? 12 : MAX_ANIM;
@@ -183,6 +193,7 @@ export class EffectList {
         type: 'button',
         title: '收藏',
         'aria-label': '收藏',
+        'aria-pressed': String(this.isFav(def.id)),
         text: this.isFav(def.id) ? '★' : '☆',
         onclick: (e) => { e.stopPropagation(); this.onFav(def.id); },
       });
@@ -194,10 +205,12 @@ export class EffectList {
         style: `--d:${i < 24 ? i * 12 : 0}ms`,
         onclick: open,
         onkeydown: (e) => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
         },
       },
-        h('div', { class: 'card-thumb' }, canvas, star),
+        h('div', { class: 'card-thumb' }, canvas, star,
+          h('span', { class: 'card-mode', text: def.loop ? '循环' : '单次' })),
         h('div', { class: 'card-meta' },
           h('span', { class: 'card-name', text: def.name }),
           h('span', { class: 'card-sub' },
@@ -235,19 +248,33 @@ export class EffectList {
   /** 视口外的行释放精灵表（画布保留最后一帧，滚回来不会白屏） */
   _trim() {
     for (const r of this.rows) {
-      if (r.visible || r.picked || !r.sheet) continue;
-      r.sheet = null;
-      r.buf = null;
-      r.steps = null;
-      r.steps0 = null;
-      r.frameCov = null;
-      r.sheetDone = 0;
-      r.sheetTotal = 0;
-      r.playTotal = 0;
-      r.playFrom = 0;
-      r.frame = 0;
-      r.frameAt = 0;
-      r.holdUntil = 0;
+      if (r.visible || r.picked) continue;
+      if (r.sheet) {
+        r.sheet = null;
+        r.buf = null;
+        r.steps = null;
+        r.steps0 = null;
+        r.frameCov = null;
+        r.sheetDone = 0;
+        r.sheetTotal = 0;
+        r.playTotal = 0;
+        r.playFrom = 0;
+        r.frame = 0;
+        r.frameAt = 0;
+        r.holdUntil = 0;
+      }
+      // The canvas already owns its poster pixels. Drop the per-effect Surface
+      // and typed arrays outside the warm intersection region; they are rebuilt
+      // lazily if the card returns to the viewport.
+      if (r.inst || r.image || r.buf) {
+        r.inst = null;
+        r.image = null;
+        r.buf = null;
+        r.steps = null;
+        r.steps0 = null;
+        r.frameCov = null;
+        r.probed = false;
+      }
     }
   }
 
@@ -269,7 +296,9 @@ export class EffectList {
 
   /** 渲染一帧到卡片画布，作为滚动中的静态海报 */
   _poster(r) {
-    if (r.poster || !this._ensure(r)) return false;
+    // Idle callbacks may run during continuous scrolling; defer every frame
+    // render until the scroll-quiet timer wakes the list again.
+    if (r.poster || performance.now() < this.scrollUntil || !this._ensure(r)) return false;
     // 排队期间已经滚远的卡就不要浪费一次渲染了
     const b = r.el.getBoundingClientRect();
     if (b.bottom < -WARM || b.top > (window.innerHeight || 900) + WARM) return true;
@@ -284,6 +313,7 @@ export class EffectList {
         .filter((v, i, a) => a.indexOf(v) === i);
     let bestC = -1, bestF = ks[0];
     for (const f of ks) {
+      if (performance.now() < this.scrollUntil) break;
       const fr = inst.renderFrame(f);
       const c = coverage(fr.data);
       if (c > bestC) { bestC = c; bestF = f; r.image.data.set(fr.data); }
@@ -510,6 +540,7 @@ export class EffectList {
     if (!r) return;
     r.star.classList.toggle('on', !!on);
     r.star.textContent = on ? '★' : '☆';
+    r.star.setAttribute('aria-pressed', String(!!on));
   }
 
   pause() { this.paused = true; this._kick(); }
@@ -554,7 +585,7 @@ export class EffectList {
   }
 
   _kick() {
-    if (!this.paused && this.motion) {
+    if (!this.paused && this.motion && !this.reduceMotion) {
       // 滚动时 IntersectionObserver 会连续回调，别每次都重算
       if (this.vis.length && performance.now() < this.scrollUntil) {
         // 用上次的结果继续播放，滚动停下后再重挑
@@ -616,6 +647,12 @@ export class EffectList {
   _pumpStep() {
     if (this.paused || document.hidden) return;
     const scrolling = performance.now() < this.scrollUntil;
+    if (scrolling) {
+      // The scroll handler's quiet timer restarts the pump after motion ends.
+      // Do not spin idle callbacks or render posters while the page is moving.
+      this.dirty = true;
+      return;
+    }
     this.dirty = false;
 
     const t0 = performance.now();
@@ -630,7 +667,7 @@ export class EffectList {
       if (this._poster(r)) did = true;
       if (over()) { cut = true; break; }
     }
-    // 2) 预热区海报：滚进视口时已经有画面（滚动中也要补，否则快滚会留下一片空白卡）
+    // 2) 停滚后补预热区海报，降低下一次滚入视口时的空白等待。
     if (!cut) {
       for (const r of this.rows) {
         if (r.anim || !r.visible || r.poster) continue;
@@ -640,14 +677,15 @@ export class EffectList {
     }
 
     // 3) 只给入选的少量卡片补精灵表，屏幕外的卡绝不参与运算；
-    //    滚动中先不建表，把算力让给海报和滚动本身
-    if (!scrolling && !cut && this.motion && !this.reduceMotion && this.vis.length) {
+    //    滚动中整个 pump 都已让路。
+    if (!cut && this.motion && !this.reduceMotion && this.vis.length) {
       const n = this.vis.length;
       let start = this.buildCursor % n;
       for (let k = 0; k < n; k++) {
         const r = this.vis[(start + k) % n];
         // 重建中的卡 inst 是空的（要按新尺寸重建），不能因此跳过
-        if (!r.rebuilding && (!r.poster || !r.inst)) continue;
+        if (!r.rebuilding && !r.poster) continue;
+        if (!r.inst && !this._ensure(r)) continue;
         // 已完成就不用再建；正在降级重建的卡要重新建一遍
         if (!r.rebuilding && r.sheetDone >= r.sheetTotal && r.sheet) continue;
         // 一张卡一次尽量建完（内部有 8ms 软上限），别让 28 帧的卡拖好几秒

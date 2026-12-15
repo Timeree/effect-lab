@@ -8,12 +8,13 @@
 
 ## 特性
 
-- **137 个特效,10 大分类**:光效、闪光、炮火、爆炸、冲击波、护盾、魔法、炮弹、通用、实验性
+- **156 个特效,10 大分类**:光效、闪光、炮火、爆炸、冲击波、护盾、魔法、炮弹、通用、实验性
 - **实时预览**:逐帧播放 / 拖动 / 循环,网格 / 纯黑 / 地面 / 浅色四种背景,正常 / 加色两种混合
 - **参数可调**:每个特效带专属参数(颜色、数量、尺寸、强度……),实时生效并本地记忆
 - **确定性**:同一种子逐帧完全可复现,换种子即可得到不同变体
 - **收藏与随机**:一键收藏常用特效,或随机打开一个特效找灵感
-- **极简暗夜界面**:分类标签栏、卡片式特效网格、按需展开的参数与视图弹层,支持 `/` 搜索、`M` 开关列表动效、`Space` 播放、`←/→` 逐帧、`F` 收藏、`B` 切背景
+- **极简暗夜界面**:分类标签栏、卡片式特效网格、循环/单次筛选、名称/分类排序、按需展开的参数与视图弹层；支持键盘焦点管理、触屏操作与减少动态偏好
+- **键盘操作**:`/` 搜索、`M` 开关列表动效、`Space` 播放、`←/→` 逐帧；聚焦图集可用方向键、`Home/End` 选帧，另有 `F` 收藏、`B` 切背景、`Esc` 关闭
 - **一键导出**:横向逐帧 PNG 图集 / 当前帧 PNG / JSON 元数据,支持批量导出整个分类
 - **像素后处理**:色阶量化、有序抖动、泛光,导出即得像素画风格
 - **单文件分发**:`npm run build` 同时产出线上双文件包与 `effect-lab.html`,双击即可离线打开
@@ -33,8 +34,11 @@ npm run dev      # 构建一次并打开 http://localhost:5173
 |---|---|
 | `npm run dev` | 构建一次,再启动本地预览服务器(端口默认 5173,可用 `node server.mjs 端口` 改) |
 | `npm start` | 只启动本地服务器(使用已提交的 `dist/` 产物) |
+| `npm test` | 核心 API 与 UI 调度回归:参数归一化、确定性、Surface 图元、列表滚动期暂停及视口外缓存释放 |
 | `npm run check` | 回归校验:逐个特效检查定义合法性、可渲染性、确定性、循环无缝、参数鲁棒性 |
+| `npm run check:deep` | 独立测试全部特效参数边界，并检查连续循环端点 |
 | `npm run sheets` | 批量渲染图集到 `/tmp/pvfx-sheets`(可选 `--out --size --frames --scale --cols --bg --params`) |
+| `node tools/browser-stress.mjs` | Chromium 390px 触屏视口 + 4 倍 CPU 节流压力检查(默认滚动 120 秒；需先启动 `node server.mjs 5199`) |
 | `npm run build` | 生成 `dist/`(线上双文件包)与单文件 `effect-lab.html` |
 
 ## 项目结构
@@ -71,6 +75,7 @@ effect-lab/
 │       ├── exporter.js      PNG / JSON 导出
 │       └── dom.js           DOM 工具
 └── tools/
+    ├── test-core.mjs         核心 API 回归测试
     ├── check.mjs            回归校验
     ├── render-sheets.mjs    批量渲染图集
     ├── build.mjs            线上双文件包 + 单文件打包
@@ -108,6 +113,14 @@ export default defineEffect({
 
 > 规则:`id` 全库唯一;`params` 里的每个键都必须出现在 `schema` 中且有默认值;
 > 参数名不要用保留字(`seed/size/zoom/frames/speed/repeat/loop/scale/levels/alphaLevels/dither/bloom`)。
+
+## 核心绘制 API
+
+- `Surface.ellipse(x, y, rx, ry, color, alpha, soft, additive, rotation)` 绘制可旋转椭圆。
+- `Surface.polyline(points, width, color, alpha, additive, closed, soft)` 绘制开放或闭合折线。
+- `Surface.clearHeat()` 清空标量热度场并保留 RGBA 图层；多次 `emit()` 使用不同色带时，可用它隔离各层热度。
+- `EffectInstance.renderFrame(i)` 复用像素缓冲；要跨帧保留数据时用 `snapshot(i)`，它会返回独立的 RGBA 副本。
+- `configure(partialParams)` 支持局部更新并保留其他参数；数值、颜色和下拉项会按 schema 归一化。
 
 ## 导出格式
 

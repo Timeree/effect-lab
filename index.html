@@ -61,7 +61,15 @@
     </div>
 
     <main class="board">
+      <div class="library-bar">
+        <div class="library-title"><h1 id="library-title">全部特效</h1><span id="result-info" role="status" aria-live="polite"></span></div>
+        <div class="library-options">
+          <label class="library-select">播放<select id="filter-playback" aria-label="筛选播放类型"><option value="all">全部类型</option><option value="loop">循环特效</option><option value="once">单次特效</option></select></label>
+          <label class="library-select">排序<select id="sort-effects" aria-label="特效排序"><option value="category">分类顺序</option><option value="name">名称顺序</option></select></label>
+        </div>
+      </div>
       <div class="grid" id="list"></div>
+      <div class="empty-actions hidden" id="empty-actions"><p>试试其他关键词，或恢复全部特效。</p><button class="btn" id="btn-clear-filters">清除筛选</button></div>
       <footer class="foot">
         <span>代码生成 · 参数可复现 · 逐帧导出</span>
         <span class="mono">EFFECT&nbsp;LAB</span>
@@ -70,7 +78,7 @@
   </div>
 
   <!-- 大屏预览：预览 + 调参 + 导出 -->
-  <div class="overlay hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="fx-title">
+  <div class="overlay hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="fx-title" tabindex="-1">
     <div class="sheet">
       <header class="sheet-head">
         <div class="sheet-title">
@@ -110,13 +118,13 @@
               <input id="scrub" type="range" min="0" max="1" value="0" step="1" aria-label="当前帧">
               <span class="mono frame-label" id="frame-label">0 / 0</span>
               <label class="switch" title="播到末帧后从头再来">
-                <input type="checkbox" id="chk-loop" checked>
+                 <input type="checkbox" id="chk-loop" checked aria-label="重复播放">
                 <span class="switch-track" aria-hidden="true"></span>
                 <span class="switch-text">循环</span>
               </label>
             </div>
             <div class="view-wrap">
-              <button class="btn view-btn" id="btn-view" aria-haspopup="true" aria-expanded="false">
+               <button class="btn view-btn" id="btn-view" aria-label="预览视图设置" aria-controls="view-menu" aria-expanded="false">
                 <svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg><span>视图</span>
               </button>
               <div class="view-menu hidden" id="view-menu">
@@ -142,7 +150,7 @@
 
           <div class="filmstrip" id="sheet-scroll">
             <div class="filmstrip-inner" id="sheet-inner">
-              <canvas id="sheet"></canvas>
+              <canvas id="sheet" tabindex="0" role="slider" aria-label="图集帧" aria-valuemin="1" aria-valuemax="1" aria-valuenow="1" aria-disabled="true"></canvas>
               <div class="filmstrip-cursor" id="sheet-cursor"></div>
             </div>
           </div>

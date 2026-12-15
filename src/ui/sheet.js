@@ -19,6 +19,9 @@ export class SheetView {
     this.k = 1;
     this.timer = 0;
     this.paintTimer = 0;
+    this.paintUsesIdle = false;
+    this.idleId = 0;
+    this.idleUsesIdle = false;
     this.token = 0;
     this.done = 0;
     this.frame = 0;
@@ -29,10 +32,23 @@ export class SheetView {
       const f = Math.floor((e.clientX - r.left) / (this.inst.w * this.k));
       if (f >= 0 && f < this.inst.total) onSeek(f % this.inst.frames);
     });
+    canvas.addEventListener('keydown', (e) => {
+      if (!this.inst) return;
+      let frame = this.frame;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') frame--;
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') frame++;
+      else if (e.key === 'Home') frame = 0;
+      else if (e.key === 'End') frame = this.inst.frames - 1;
+      else return;
+      e.preventDefault();
+      e.stopPropagation(); // 不要同时触发全局播放器逐帧快捷键
+      onSeek(Math.max(0, Math.min(this.inst.frames - 1, frame)));
+    });
     new ResizeObserver(() => this._layout()).observe(scroll);
   }
 
   set(def, params) {
+    this._invalidate();
     this.def = def;
     this.params = { ...params };
     this.schedule(180);
@@ -40,20 +56,36 @@ export class SheetView {
 
   schedule(delay = 180) {
     clearTimeout(this.timer);
+    this._cancelIdle();
     this.timer = setTimeout(() => this._idle(), delay);
   }
 
   _idle() {
-    const run = () => this.render();
-    if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 700 });
-    else setTimeout(run, 0);
+    this.timer = 0;
+    const token = this.token;
+    const run = () => {
+      this.idleId = 0;
+      if (token === this.token) this.render();
+    };
+    if (window.requestIdleCallback) {
+      this.idleUsesIdle = true;
+      this.idleId = window.requestIdleCallback(run, { timeout: 700 });
+    } else {
+      this.idleUsesIdle = false;
+      this.idleId = setTimeout(run, 0);
+    }
   }
 
   render() {
     if (!this.def) return;
+    this._cancelIdle();
+    this._cancelPaint();
     // 图集预览只是缩略演示：限制尺寸并跳过自动取景探针
     const inst = createEffect(this.def, { ...this.params, size: Math.min(this.params.size, PREVIEW_SIZE) }, { fit: false });
     this.inst = inst;
+    this.canvas.setAttribute('aria-disabled', 'false');
+    this.canvas.setAttribute('aria-valuemin', '1');
+    this.canvas.setAttribute('aria-valuemax', String(inst.frames));
     const { w, h, total } = inst;
     if (this.canvas.width !== w * total || this.canvas.height !== h) {
       this.canvas.width = w * total;
@@ -79,33 +111,54 @@ export class SheetView {
     if (token !== this.token || !this.inst) return;
     const inst = this.inst, { w, h, total } = inst;
     const start = performance.now();
-    let painted = false;
     // 一个空闲时段尽量多画几帧，但单次不超过 10ms，重特效会自动让出主线程
     while (this.done < total && performance.now() - start < 10) {
       const fr = inst.renderFrame(this.done);
       this.frameImage.data.set(fr.data);
       this.ctx.putImageData(this.frameImage, this.done * w, 0);
       this.done++;
-      painted = true;
     }
     if (this.done < total) {
       const next = () => this._paint(token);
-      this.paintTimer = window.requestIdleCallback
+      this.paintUsesIdle = !!window.requestIdleCallback;
+      this.paintTimer = this.paintUsesIdle
         ? window.requestIdleCallback(next, { timeout: 500 })
         : setTimeout(next, 24);
     }
   }
 
   clear() {
-    clearTimeout(this.timer);
-    if (this.paintTimer && window.cancelIdleCallback) window.cancelIdleCallback(this.paintTimer);
-    this.token++;
+    this._invalidate();
     this.def = null;
     this.params = null;
     this.inst = null;
+    this.canvas.setAttribute('aria-disabled', 'true');
     if (this.canvas.width) this.canvas.width = 0;
     if (this.canvas.height) this.canvas.height = 0;
     if (this.onInfo) this.onInfo('');
+  }
+
+  /** 立即让旧任务失效，避免快速调参时旧帧覆盖新图集 */
+  _invalidate() {
+    this.token++;
+    clearTimeout(this.timer);
+    this.timer = 0;
+    this._cancelIdle();
+    this._cancelPaint();
+  }
+
+  _cancelIdle() {
+    if (!this.idleId) return;
+    if (this.idleUsesIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.idleId);
+    else clearTimeout(this.idleId);
+    this.idleId = 0;
+  }
+
+  _cancelPaint() {
+    if (!this.paintTimer) return;
+    if (this.paintUsesIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.paintTimer);
+    else clearTimeout(this.paintTimer);
+    this.paintTimer = 0;
   }
 
   _layout() {
@@ -123,6 +176,8 @@ export class SheetView {
   setCursor(frame) {
     this.frame = frame;
     if (!this.inst) return;
+    this.canvas.setAttribute('aria-valuenow', String(frame + 1));
+    this.canvas.setAttribute('aria-valuetext', `第 ${frame + 1} 帧，共 ${this.inst.frames} 帧`);
     const { w, h } = this.inst;
     const fw = w * this.k;
     const s = this.cursor.style;

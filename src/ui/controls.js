@@ -24,7 +24,8 @@ export function buildControls(root, schema, values, onChange) {
 
   for (const f of schema) {
     const v = values[f.key];
-    const emit = (val) => onChange(f.key, val);
+    const ref = { f, a: null, b: null, current: v };
+    const emit = (val) => { ref.current = val; onChange(f.key, val); };
     const row = h('div', { class: `ctl ctl-${f.type}` });
     row.append(h('span', { class: 'ctl-label', title: f.hint || f.label }, f.label));
     let a, b;
@@ -48,7 +49,9 @@ export function buildControls(root, schema, values, onChange) {
         a = h('input', { type: 'number', class: 'ctl-num', min: f.min, max: f.max, step: 1, value: v, 'aria-label': f.label });
         b = h('button', { class: 'dice', type: 'button', title: '随机种子', text: '随机' });
         a.addEventListener('change', () => {
-          const x = clamp(Math.round(Number(a.value) || 0), f.min, f.max);
+          const raw = a.value.trim();
+          const input = raw ? Number(raw) : NaN;
+          const x = clamp(Math.round(Number.isFinite(input) ? input : ref.current), f.min, f.max);
           a.value = x;
           emit(x);
         });
@@ -68,8 +71,9 @@ export function buildControls(root, schema, values, onChange) {
           emit(Number(a.value));
         });
         b.addEventListener('change', () => {
-          let x = Number(b.value);
-          if (!Number.isFinite(x)) x = values[f.key];
+          const raw = b.value.trim();
+          let x = raw ? Number(raw) : NaN;
+          if (!Number.isFinite(x)) x = ref.current;
           x = clamp(x, f.min, f.max);
           b.value = x;
           a.value = x;
@@ -84,12 +88,13 @@ export function buildControls(root, schema, values, onChange) {
       a.addEventListener('change', () => emit(a.value));
       row.append(a);
     } else if (f.type === 'bool') {
-      const box = h('input', { type: 'checkbox', checked: !!v });
+      const box = h('input', { type: 'checkbox', checked: !!v, 'aria-label': f.label });
       box.addEventListener('change', () => emit(box.checked));
       a = h('label', { class: 'switch' }, box, h('span', { class: 'switch-track', 'aria-hidden': 'true' }));
       row.append(a);
     }
-    refs.set(f.key, { f, a, b });
+    ref.a = a; ref.b = b;
+    refs.set(f.key, ref);
     root.append(row);
   }
 
@@ -97,12 +102,13 @@ export function buildControls(root, schema, values, onChange) {
     set(key, val) {
       const r = refs.get(key);
       if (!r) return;
+      r.current = val;
       const f = r.f;
       if (f.type === 'bool') { r.a.querySelector('input').checked = !!val; return; }
       if (f.type === 'range' || f.type === 'int') {
         r.a.value = val;
         if (r.b) r.b.value = val;
-        if (f.type === 'range') styleRange(r.a, val, f.min, f.max);
+        if (f.key !== 'seed') styleRange(r.a, val, f.min, f.max);
         return;
       }
       if (f.type === 'color') {

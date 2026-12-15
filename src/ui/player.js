@@ -178,10 +178,11 @@ export class Player {
 
   _paint(frame) {
     const inst = this.inst;
-    let buf = this.cache[frame];
+    const interactive = inst.aim.active;
+    let buf = interactive ? null : this.cache[frame];
     if (!buf) {
       const fr = inst.renderFrame(frame);
-      if (this.cacheOn) buf = this.cache[frame] = new Uint8ClampedArray(fr.data);
+      if (this.cacheOn && !interactive) buf = this.cache[frame] = new Uint8ClampedArray(fr.data);
       else buf = fr.data;
     }
     this.image.data.set(buf);

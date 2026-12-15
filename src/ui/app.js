@@ -15,15 +15,22 @@ const byId = new Map(effects.map((d) => [d.id, d]));
 
 // ---------- 状态（按特效保存参数与收藏，刷新后仍在） ----------
 function loadState() {
-  try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; }
+  try {
+    const value = JSON.parse(localStorage.getItem(STORE_KEY));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
 }
 const state = loadState();
-state.params = state.params || {};
-state.favs = Array.isArray(state.favs) ? state.favs : [];
+const savedParams = state.params && typeof state.params === 'object' && !Array.isArray(state.params) ? state.params : {};
+state.params = Object.fromEntries(Object.entries(savedParams)
+  .filter(([id, params]) => byId.has(id) && params && typeof params === 'object' && !Array.isArray(params)));
+state.favs = Array.isArray(state.favs) ? state.favs.filter((id) => byId.has(id)) : [];
 state.category = state.category || 'all';
 if (state.category !== 'all' && state.category !== 'fav' && !CATEGORY_MAP.has(state.category)) state.category = 'all';
-state.bg = state.bg || 'grid';
-state.blend = state.blend || 'normal';
+state.bg = ['grid', 'dark', 'ground', 'light'].includes(state.bg) ? state.bg : 'grid';
+state.blend = state.blend === 'add' ? 'add' : 'normal';
+state.playbackFilter = ['all', 'loop', 'once'].includes(state.playbackFilter) ? state.playbackFilter : 'all';
+state.sort = state.sort === 'name' ? 'name' : 'category';
 state.loopPlayback = state.loopPlayback !== false;
 state.motion = state.motion !== false;
 if (!byId.has(state.effectId)) state.effectId = effects[0] ? effects[0].id : null;
@@ -73,13 +80,14 @@ const list = new EffectList(el.list, {
   isFav,
   onFav: toggleFav,
 });
+let returnFocus = null;
 
 list.setMotion(state.motion);
 
 function syncMotion() {
   const on = state.motion !== false;
   el.motion.setAttribute('aria-pressed', on ? 'true' : 'false');
-  el.motion.title = on ? '暂停列表动效（M）' : '恢复列表动效（M）';
+  el.motion.title = list.reduceMotion ? '系统减少动态偏好已启用；列表预览保持静态' : on ? '暂停列表动效（M）' : '恢复列表动效（M）';
   el.motion.querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
 }
 function toggleMotion() {
@@ -91,8 +99,13 @@ function toggleMotion() {
 }
 el.motion.addEventListener('click', () => toggleMotion());
 syncMotion();
+if (window.matchMedia) {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  if (reduced.addEventListener) reduced.addEventListener('change', syncMotion);
+  else if (reduced.addListener) reduced.addListener(syncMotion);
+}
 
-if (location.search.includes('debug')) window.__fxList = list;
+if (location.search.includes('debug')) { window.__fxList = list; window.__fxSheet = sheet; }
 
 let fxControls = null, moreControls = null, advControls = null, quickControls = null;
 
@@ -111,6 +124,7 @@ function renderCats() {
     return h('button', {
       class: 'tab' + (on ? ' on' : ''),
       'data-cat': id,
+      'aria-pressed': String(on),
       title: name,
       onclick: () => { state.category = id; save(); renderCats(); renderList(); },
     },
@@ -131,33 +145,39 @@ function renderCats() {
 
 function visibleEffects() {
   const q = el.search.value.trim().toLowerCase();
+  let items = effects;
   if (q) {
-    return effects.filter((d) => {
+    items = effects.filter((d) => {
       const cat = CATEGORY_MAP.get(d.category);
       return d.name.toLowerCase().includes(q)
         || d.id.includes(q)
         || (d.desc || '').toLowerCase().includes(q)
         || (cat && cat.name.includes(q));
     });
-  }
-  if (state.category === 'fav') return effects.filter((d) => favSet.has(d.id));
-  if (state.category === 'all') return effects;
-  return effects.filter((d) => d.category === state.category);
+  } else if (state.category === 'fav') items = effects.filter((d) => favSet.has(d.id));
+  else if (state.category !== 'all') items = effects.filter((d) => d.category === state.category);
+  if (state.playbackFilter !== 'all') items = items.filter((d) => d.loop === (state.playbackFilter === 'loop'));
+  return state.sort === 'name' ? [...items].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')) : items;
 }
 
 function renderList() {
   const items = visibleEffects();
   list.setItems(items);
   el.count.textContent = items.length === effects.length ? `${effects.length} 特效` : `${items.length} / ${effects.length}`;
+  const category = CATEGORY_MAP.get(state.category);
+  $('#library-title').textContent = el.search.value.trim() ? '搜索结果' : state.category === 'fav' ? '我的收藏' : category ? category.name : '全部特效';
+  $('#result-info').textContent = `${items.length} 个特效`;
+  $('#empty-actions').classList.toggle('hidden', items.length > 0);
 }
 
 // ---------- 收藏 ----------
 function syncFavBtn() {
   const def = byId.get(state.effectId);
   const on = !!def && favSet.has(def.id);
-  el.fav.textContent = on ? '★' : '☆';
   el.fav.classList.toggle('on', on);
   el.fav.title = on ? '取消收藏（F）' : '收藏（F）';
+  el.fav.setAttribute('aria-label', on ? '取消收藏' : '收藏');
+  el.fav.setAttribute('aria-pressed', String(on));
 }
 
 function toggleFav(id) {
@@ -178,11 +198,14 @@ function toggleFav(id) {
 function open(id) {
   const def = byId.get(id);
   if (!def) return;
+  if (el.modal.classList.contains('hidden')) returnFocus = document.activeElement;
   state.effectId = id;
   el.modal.classList.remove('hidden');
   document.body.classList.add('modal-open');
+  $('.shell').inert = true;
   list.pause(); // 弹窗打开时列表停止动画
   select(def);
+  $('#btn-close').focus({ preventScroll: true });
   player.start();
   player.fit();
   if (location.hash.slice(1) !== id) setHash(id);
@@ -202,6 +225,7 @@ function close() {
   if (el.modal.classList.contains('hidden')) return;
   el.modal.classList.add('hidden');
   document.body.classList.remove('modal-open');
+  $('.shell').inert = false;
   player.stop();
   sheet.clear();
   setViewMenu(false);
@@ -209,6 +233,10 @@ function close() {
   list.refresh(state.effectId);
   setHash('');
   document.title = '特效实验室 · Effect Lab';
+  if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
+    returnFocus.focus({ preventScroll: true });
+  }
+  returnFocus = null;
 }
 
 function currentDef() { return byId.get(state.effectId); }
@@ -284,6 +312,7 @@ function onParam(key, value) {
 
 function applyParams(p) {
   player.configure(p);
+  syncTransport();
   updateChips();
   updateAdvSummary(p);
   sheet.set(currentDef(), p);
@@ -309,6 +338,8 @@ function setPlayIcon() {
 
 function onFrame(frame, inst) {
   el.scrub.value = String(frame);
+  el.scrub.style.setProperty('--p', `${frame / Math.max(1, inst.frames - 1) * 100}%`);
+  el.scrub.setAttribute('aria-valuetext', `第 ${frame + 1} 帧，共 ${inst.frames} 帧`);
   el.frameLabel.textContent = `帧 ${frame + 1} / ${inst.frames}`;
   setPlayIcon();
   sheet.setCursor(frame);
@@ -374,6 +405,7 @@ function reset() {
   if (!def) return;
   delete state.params[def.id];
   select(def);
+  save();
 }
 
 function shuffle() {
@@ -475,6 +507,20 @@ el.searchClear.addEventListener('click', () => {
   el.search.focus();
 });
 
+$('#filter-playback').value = state.playbackFilter;
+$('#sort-effects').value = state.sort;
+$('#filter-playback').addEventListener('change', (e) => { state.playbackFilter = e.target.value; save(); renderList(); });
+$('#sort-effects').addEventListener('change', (e) => { state.sort = e.target.value; save(); renderList(); });
+$('#btn-clear-filters').addEventListener('click', () => {
+  clearTimeout(searchTimer);
+  el.search.value = '';
+  state.category = 'all';
+  state.playbackFilter = 'all';
+  $('#filter-playback').value = 'all';
+  syncSearchClear();
+  save(); renderCats(); renderList();
+});
+
 window.addEventListener('keydown', (e) => {
   const modalOpen = !el.modal.classList.contains('hidden');
   const tag = (e.target.tagName || '').toLowerCase();
@@ -497,6 +543,18 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape') { close(); return; }
+  if (e.key === 'Tab') {
+    const focusable = $$('#modal button:not(:disabled), #modal input:not(:disabled), #modal select:not(:disabled), #modal summary, #modal [tabindex]:not([tabindex="-1"])')
+      .filter((node) => node.getClientRects().length > 0);
+    if (!focusable.length) { e.preventDefault(); el.modal.focus(); return; }
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !el.modal.contains(document.activeElement))) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !el.modal.contains(document.activeElement))) {
+      e.preventDefault(); first.focus();
+    }
+    return;
+  }
   if (typing) return;
   if (e.code === 'Space') { e.preventDefault(); player.toggle(); }
   else if (e.code === 'ArrowLeft') { e.preventDefault(); player.playing = false; player.seek(player.frame - 1); }
@@ -508,9 +566,13 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+function hashEffectId() {
+  try { return decodeURIComponent(location.hash.slice(1)); } catch { return ''; }
+}
 window.addEventListener('hashchange', () => {
-  const id = decodeURIComponent(location.hash.slice(1));
+  const id = hashEffectId();
   if (byId.has(id) && (el.modal.classList.contains('hidden') || id !== state.effectId)) open(id);
+  else if (!id) close();
 });
 
 // ---------- 启动 ----------
@@ -519,5 +581,5 @@ setBg(state.bg);
 setBlend(state.blend);
 renderList();
 syncFavBtn();
-const hashId = decodeURIComponent(location.hash.slice(1));
+const hashId = hashEffectId();
 if (byId.has(hashId)) open(hashId);
