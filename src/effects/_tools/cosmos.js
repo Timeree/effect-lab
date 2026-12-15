@@ -36,7 +36,8 @@ export function spiralHeat(s, noise, t, o = {}) {
 
 /**
  * 星云云雾热度场：移动域扭曲推动的云絮。
- * o = { freq, warp, P, cover, contrast, gain, oct }
+ * o = { freq, warp, P, cover, contrast, gain, oct, radius }
+ * radius 可选：有限星云在外圈渐隐；省略时保留满屏云雾。
  * P 为 warp 场周期（整数），外层云用 2P 周期并位移 t*2P → 无缝。
  */
 export function nebulaHeat(s, noise, t, o = {}) {
@@ -48,13 +49,16 @@ export function nebulaHeat(s, noise, t, o = {}) {
   const contrast = o.contrast === undefined ? 1.6 : o.contrast;
   const gain = o.gain || 1;
   const oct = o.oct || 4;
+  const radius = o.radius;
   s.each((x, y, px, py) => {
+    const envelope = radius > 0 ? 1 - smoothstep(radius * 0.65, radius, Math.hypot(x, y)) : 1;
+    if (envelope <= 0) return;
     const w1 = (noise.pfbm2(x * freq + 7.3, y * freq + 2.9 - t * P, P, 3) - 0.5) * 2;
     const w2 = (noise.pfbm2(x * freq + 1.9, y * freq + 8.4 + t * P, P, 3) - 0.5) * 2;
     const n = noise.pfbm2((x + w1 * warp) * freq, (y + w2 * warp) * freq - t * P2, P2, oct);
     let v = (n - cover) * contrast;
     if (v <= 0) return;
-    v = Math.min(1, v) * gain;
+    v = Math.min(1, v) * gain * envelope;
     s.heatPx(px, py, v);
   });
 }

@@ -1,6 +1,7 @@
 // 回归校验：逐个特效检查定义合法性、可渲染性、确定性、循环无缝性与参数鲁棒性
 //   node tools/check.mjs            # 全部特效
 //   node tools/check.mjs light      # 只检查某个分类
+//   node tools/check.mjs --deep     # 逐参数上下界，检查浮点缓冲与热度场
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -8,13 +9,16 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const { listEffects, createEffect, ADVANCED_KEYS } = await import(pathToFileURL(path.join(root, 'src/core/index.js')).href);
 await import(pathToFileURL(path.join(root, 'src/effects/index.js')).href);
 
-const onlyCat = process.argv[2];
+const onlyCat = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
+const deep = process.argv.includes('--deep');
 const effects = listEffects(onlyCat);
+if (!effects.length) { console.error(`没有匹配的特效分类：${onlyCat || '(全部)'}`); process.exit(1); }
 let failed = 0;
 const rows = [];
+let boundaryCases = 0;
 
 function frameStats(fr) {
-  let count = 0, sum = 0, bad = 0;
+  let count = 0, sum = 0;
   const d = fr.data;
   for (let i = 0; i < d.length; i += 4) {
     const a = d[i + 3];
@@ -36,6 +40,8 @@ function renderAll(inst, checkFloat = true) {
     if (checkFloat) {
       const d = inst.surface.data;
       for (let i = 0; i < d.length; i++) if (!Number.isFinite(d[i])) throw new Error(`第 ${f} 帧浮点缓冲出现 NaN/Infinity`);
+      const heat = inst.surface.heat;
+      if (heat) for (let i = 0; i < heat.length; i++) if (!Number.isFinite(heat[i])) throw new Error(`第 ${f} 帧热度场出现 NaN/Infinity`);
     }
     frames.push({ data: fr.data.slice(), ...frameStats(fr) });
   }
@@ -74,6 +80,10 @@ for (const def of effects) {
     // --- 确定性：同种子两次渲染完全一致；换种子应不同 ---
     const again = renderAll(createEffect(def), false);
     if (again.some((f, i) => f.data.some((v, k) => v !== frames[i].data[k]))) problems.push('同种子两次渲染结果不一致');
+    // 复用同一个实例反向求帧：发现 render 意外保留跨帧状态的情况。
+    for (const f of [inst.frames - 1, Math.floor(inst.frames / 2), 0]) {
+      if (inst.renderFrame(f).data.some((v, k) => v !== frames[f].data[k])) problems.push(`乱序渲染第 ${f} 帧不一致`);
+    }
     const other = renderAll(createEffect(def, { seed: 777 }), false);
     const seedDiff = diff(frames[0].data, other[0].data) + diff(frames[Math.floor(frames.length / 2)].data, other[Math.floor(frames.length / 2)].data);
     if (seedDiff === 0) info += ' 种子无影响';
@@ -98,6 +108,38 @@ for (const def of effects) {
       }
     }
 
+    if (deep) {
+      if (def.loop) {
+        const renderAt = (t) => {
+          const c = inst.ctx;
+          c.t = t; c.frame = 0; c.frames = inst.frames; c.time = (t * inst.frames) / inst.fps;
+          c.rng.s = c.rng.seed;
+          inst.surface.clear();
+          def.render(c);
+          if (inst.adv.bloom > 0) inst.surface.bloom(Math.max(1, Math.min(inst.w, inst.h) / 20), inst.adv.bloom);
+          return inst.surface.data.slice();
+        };
+        const start = renderAt(0), end = renderAt(1);
+        const endpointDiff = diff(start, end);
+        if (endpointDiff > 0.5) problems.push(`连续循环端点不闭合：t=0 与 t=1 差 ${endpointDiff.toFixed(2)}`);
+      }
+      for (const field of def.schema) {
+        let values = [];
+        if (field.type === 'range' || field.type === 'int') values = [field.min, field.max];
+        else if (field.type === 'bool') values = [false, true];
+        else if (field.type === 'color') values = ['#000000', '#ffffff'];
+        else if (field.type === 'select') values = field.options.map(([value]) => value);
+        for (const value of values) {
+          boundaryCases++;
+          try {
+            const alt = createEffect(def, { size: 24, frames: 5, [field.key]: value }, { fit: false });
+            // 关闭亮度、粒子数量等参数允许画面全空；这里检查异常与浮点有限值。
+            renderAll(alt);
+          } catch (e) { problems.push(`参数边界 ${field.key}=${value}：${e.message}`); }
+        }
+      }
+    }
+
     info = `${String(inst.w).padStart(3)}×${String(inst.h).padEnd(3)} ${String(inst.frames).padStart(2)}帧 ${def.loop ? '循环' : '单次'}${info}`;
   } catch (e) {
     problems.push('异常：' + (e && e.message));
@@ -113,4 +155,5 @@ for (const r of rows) {
   for (const p of r.problems) console.log(`    - ${p}`);
 }
 console.log(`\n共 ${rows.length} 个特效，${failed} 个有问题`);
+if (deep) console.log(`逐参数边界：${boundaryCases} 组（24px / 5 帧，逐帧检查 RGBA 与热度场有限值）`);
 process.exit(failed ? 1 : 0);

@@ -18,7 +18,9 @@ export function spawn(rng, count, make) {
 export function step(p, t) {
   const age = (t - p.delay) / p.life;
   if (!(age >= 0 && age < 1)) return null;
-  const k = p.drag ? (1 - Math.exp(-p.drag * age)) / p.drag : age;
+  // expm1 avoids cancellation when drag·age is tiny; the direct 1-exp(-x)
+  // expression collapses to zero for weak drag and makes slow particles stick.
+  const k = p.drag ? -Math.expm1(-p.drag * age) / p.drag : age;
   return {
     age,
     x: p.x + p.vx * k,

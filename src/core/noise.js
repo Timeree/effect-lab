@@ -3,6 +3,7 @@ import { hash2 } from './util.js';
 
 const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
 const wrap = (v, p) => (p > 0 ? ((v % p) + p) % p : v);
+const octaveCount = (n, fallback) => Math.max(0, Math.min(16, Math.floor(Number.isFinite(n) ? n : fallback)));
 
 function lattice(x, y, z, seed, px, py, pz) {
   return hash2(wrap(x, px) + wrap(z, pz) * 57, wrap(y, py) + wrap(z, pz) * 131, seed);
@@ -23,8 +24,10 @@ export function noise3(x, y, z = 0, seed = 0, px = 0, py = 0, pz = 0) {
 
 export const noise2 = (x, y, seed = 0, px = 0, py = 0) => noise3(x, y, 0, seed, px, py, 0);
 
-/** 分形布朗运动，返回约 [0,1] */
+/** 分形布朗运动，返回约 [0,1]；octaves 规范到 0..16，0 层返回中性值 0.5。 */
 export function fbm3(x, y, z = 0, octaves = 4, seed = 0, lac = 2, gain = 0.5) {
+  octaves = octaveCount(octaves, 4);
+  if (!octaves) return 0.5;
   let amp = 0.5, sum = 0, norm = 0;
   for (let i = 0; i < octaves; i++) {
     sum += amp * noise3(x, y, z, seed + i * 101);
@@ -37,8 +40,10 @@ export function fbm3(x, y, z = 0, octaves = 4, seed = 0, lac = 2, gain = 0.5) {
 
 export const fbm2 = (x, y, octaves = 4, seed = 0, lac = 2, gain = 0.5) => fbm3(x, y, 0, octaves, seed, lac, gain);
 
-/** 可平铺 fBm：周期为 period（整数）；循环特效只要在一个循环内位移 period 的整数倍即可无缝 */
+/** 可平铺 fBm：周期为 period（整数）；octaves 规范到 0..16，0 层返回 0.5。 */
 export function pfbm2(x, y, period, octaves = 3, seed = 0, gain = 0.5) {
+  octaves = octaveCount(octaves, 3);
+  if (!octaves) return 0.5;
   let amp = 0.5, sum = 0, norm = 0, f = 1;
   for (let i = 0; i < octaves; i++) {
     sum += amp * noise3(x * f, y * f, 0, seed + i * 101, period * f, period * f, 0);
@@ -49,8 +54,10 @@ export function pfbm2(x, y, period, octaves = 3, seed = 0, gain = 0.5) {
   return sum / norm;
 }
 
-/** 脊状噪声，返回 [0,1]，值越大越接近"亮线" */
+/** 脊状噪声，返回 [0,1]，值越大越接近"亮线"；octaves 规范到 0..16，0 层返回 0.5。 */
 export function ridged2(x, y, octaves = 3, seed = 0) {
+  octaves = octaveCount(octaves, 3);
+  if (!octaves) return 0.5;
   let amp = 0.5, sum = 0, norm = 0;
   for (let i = 0; i < octaves; i++) {
     const n = 1 - Math.abs(noise3(x, y, 0, seed + i * 101) * 2 - 1);
@@ -66,13 +73,25 @@ export function ridged2(x, y, octaves = 3, seed = 0) {
 export function worley2(x, y, seed = 0, period = 0, out = [0, 0]) {
   const xi = Math.floor(x), yi = Math.floor(y);
   let f1 = 9, f2 = 9;
-  for (let j = -1; j <= 1; j++) {
-    for (let i = -1; i <= 1; i++) {
-      const cx = xi + i, cy = yi + j;
-      const hx = wrap(cx, period), hy = wrap(cy, period);
-      const px = cx + hash2(hx, hy, seed), py = cy + hash2(hx, hy, seed + 57);
-      const d = Math.hypot(px - x, py - y);
-      if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d;
+  const cell = (i, j) => {
+    const cx = xi + i, cy = yi + j;
+    // Cells outside the initial 3×3 are visited only if their nearest possible
+    // point can still beat F2. The 7×7 bound is exact: outside it, distance is
+    // at least 3, while two of the four axis-adjacent points are always < sqrt(5).
+    const dx = x < cx ? cx - x : x > cx + 1 ? x - (cx + 1) : 0;
+    const dy = y < cy ? cy - y : y > cy + 1 ? y - (cy + 1) : 0;
+    if (dx * dx + dy * dy >= f2 * f2) return;
+    const hx = wrap(cx, period), hy = wrap(cy, period);
+    const px = cx + hash2(hx, hy, seed), py = cy + hash2(hx, hy, seed + 57);
+    const d = Math.hypot(px - x, py - y);
+    if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d;
+  };
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) cell(i, j);
+  for (let radius = 2; radius <= 3; radius++) {
+    for (let j = -radius; j <= radius; j++) {
+      for (let i = -radius; i <= radius; i++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) === radius) cell(i, j);
+      }
     }
   }
   out[0] = f1; out[1] = f2;

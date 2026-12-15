@@ -13,6 +13,17 @@ const OUT = path.join(root, 'effect-lab.html');
 
 fs.mkdirSync(dist, { recursive: true });
 
+function writeAtomic(file, contents) {
+  const temp = `${file}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(temp, contents);
+    fs.renameSync(temp, file);
+  } catch (e) {
+    try { fs.unlinkSync(temp); } catch { /* 临时文件不存在或已改名 */ }
+    throw e;
+  }
+}
+
 const [jsBuild, cssBuild] = await Promise.all([
   build({
     entryPoints: [path.join(root, 'src/ui/app.js')],
@@ -35,8 +46,6 @@ const [jsBuild, cssBuild] = await Promise.all([
 
 const js = jsBuild.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const css = cssBuild.outputFiles[0].text;
-fs.writeFileSync(path.join(dist, 'app.js'), js);
-fs.writeFileSync(path.join(dist, 'lab.css'), css);
 
 // ---------- 单文件 ----------
 let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -52,7 +61,10 @@ html = html
 if (/<script[^>]+src=|<link[^>]+href="(?!data:)/.test(html)) {
   throw new Error('仍有外部资源引用，单文件打包不完整');
 }
-fs.writeFileSync(OUT, html);
+// 只有单文件结构检查通过后才更新产物；逐个原子替换，避免并发访问读到截断文件。
+writeAtomic(path.join(dist, 'app.js'), js);
+writeAtomic(path.join(dist, 'lab.css'), css);
+writeAtomic(OUT, html);
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(0) + ' KB';
 console.log(`dist/lab.css      ${kb(css)}`);

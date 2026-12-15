@@ -12,9 +12,11 @@
   "homepage": "https://timeree.github.io/effect-lab/",
   "bugs": "https://github.com/Timeree/effect-lab/issues",
   "scripts": {
+    "test": "node tools/test-core.mjs && node tools/test-ui.mjs",
     "dev": "node tools/build.mjs && node server.mjs",
     "start": "node server.mjs",
     "check": "node tools/check.mjs",
+    "check:deep": "node tools/check.mjs --deep",
     "sheets": "node tools/render-sheets.mjs",
     "build": "node tools/build.mjs"
   },

@@ -40,12 +40,62 @@ export const ADVANCED_SCHEMA = [
   { key: 'bloom', label: '泛光', type: 'range', min: 0, max: 1, step: 0.05, hint: '柔和辉光强度' },
 ];
 
+/** 把一帧最近邻放大后写入目标缓冲；逐源行扩展，避免按输出像素反复除法取样。 */
+function blitScaledFrame(src, sw, sh, scale, dst, dstW, dstX = 0) {
+  const rowBytes = sw * scale * 4;
+  if (scale === 1) {
+    for (let y = 0; y < sh; y++) {
+      dst.set(src.subarray(y * sw * 4, (y + 1) * sw * 4), (y * dstW + dstX) * 4);
+    }
+    return;
+  }
+
+  const row = new Uint8ClampedArray(rowBytes);
+  for (let y = 0; y < sh; y++) {
+    const srcRow = y * sw * 4;
+    for (let x = 0; x < sw; x++) {
+      const si = srcRow + x * 4, r = src[si], g = src[si + 1], b = src[si + 2], a = src[si + 3];
+      const dx = x * scale * 4;
+      for (let k = 0; k < scale; k++) {
+        const di = dx + k * 4;
+        row[di] = r; row[di + 1] = g; row[di + 2] = b; row[di + 3] = a;
+      }
+    }
+    for (let ky = 0; ky < scale; ky++) {
+      const dy = y * scale + ky;
+      dst.set(row, (dy * dstW + dstX) * 4);
+    }
+  }
+}
+
 /** 校验并补全特效定义 */
 export function defineEffect(def) {
   if (!def || !def.id || !def.name || !def.category) throw new Error('特效定义缺少 id / name / category');
   if (typeof def.render !== 'function') throw new Error(`特效 ${def.id} 缺少 render`);
   def.params = def.params || {};
   def.schema = def.schema || [];
+  if (!Number.isFinite(def.fps || 12) || (def.fps || 12) <= 0) throw new Error(`特效 ${def.id} 的 fps 必须大于 0`);
+  const schemaKeys = new Set();
+  for (const f of def.schema) {
+    if (!f.key || schemaKeys.has(f.key)) throw new Error(`特效 ${def.id} 的参数 key 缺失或重复：${f.key || '(空)'}`);
+    schemaKeys.add(f.key);
+    if (!(f.key in def.params)) throw new Error(`特效 ${def.id} 的参数 ${f.key} 没有默认值`);
+    if (!f.label) throw new Error(`特效 ${def.id} 的参数 ${f.key} 缺少 label`);
+    const value = def.params[f.key];
+    if ((f.type === 'range' || f.type === 'int') && (!Number.isFinite(value) || value < f.min || value > f.max)) {
+      throw new Error(`特效 ${def.id} 的参数 ${f.key} 默认值超出范围`);
+    }
+    if (f.type === 'int' && !Number.isInteger(value)) throw new Error(`特效 ${def.id} 的参数 ${f.key} 默认值必须为整数`);
+    if (f.type === 'color' && (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value))) {
+      throw new Error(`特效 ${def.id} 的参数 ${f.key} 默认颜色必须是 #rrggbb`);
+    }
+    if (f.type === 'select' && (!Array.isArray(f.options) || !f.options.some(([option]) => option === value))) {
+      throw new Error(`特效 ${def.id} 的参数 ${f.key} 默认值不在选项中`);
+    }
+  }
+  for (const key of Object.keys(def.params)) {
+    if (!schemaKeys.has(key)) throw new Error(`特效 ${def.id} 的参数 ${key} 缺少 schema`);
+  }
   def.fps = def.fps || 12;
   def.aspect = def.aspect || [1, 1];
   def.loop = !!def.loop;
@@ -53,9 +103,6 @@ export function defineEffect(def) {
   // 播完一轮后在末帧停留的秒数：开火、闪光留 0.2 秒，爆炸、冲击波留 1 秒，
   // 其余连续型特效（光效、护盾、弹道、循环环境效果）直接接上下一轮，不停顿
   if (def.hold === undefined) def.hold = def.loop ? 0 : (HOLD_BY_CATEGORY[def.category] || 0);
-  for (const f of def.schema) {
-    if (!(f.key in def.params)) throw new Error(`特效 ${def.id} 的参数 ${f.key} 没有默认值`);
-  }
   for (const k of Object.keys(def.params)) {
     if (ADVANCED_KEYS.includes(k)) throw new Error(`特效 ${def.id} 的参数名 ${k} 与高级参数冲突，请换一个名字`);
   }
@@ -134,12 +181,17 @@ export class EffectInstance {
             if (!Number.isFinite(val)) val = def.params[k];
             if (f.min !== undefined) val = Math.max(f.min, val);
             if (f.max !== undefined) val = Math.min(f.max, val);
+            if (f.type === 'int') val = Math.round(val);
+          } else if (f.type === 'color') {
+            val = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : def.params[k];
+          } else if (f.type === 'select') {
+            val = f.options.some(([option]) => option === v) ? v : def.params[k];
           }
         }
         this.p[k] = val;
       }
     }
-    const A = (this.adv = { seed: 1, size: 64, zoom: 1, frames: def.frames || 12, speed: 1, repeat: 1, loop: def.loop, scale: 1, alphaLevels: 0, ...def.post });
+    const A = (this.adv = { seed: 1, size: 64, zoom: 1, frames: def.frames || 12, speed: 1, repeat: 1, loop: def.loop, scale: 1, alphaLevels: 0, ...def.post, ...this.adv });
     for (const f of ADVANCED_SCHEMA) {
       if (params[f.key] === undefined) continue;
       let val = f.type === 'bool' ? !!params[f.key] : Number(params[f.key]);
@@ -212,6 +264,7 @@ export class EffectInstance {
         ctx.t = this.progress(f);
         ctx.frame = f;
         ctx.time = (ctx.t * this.frames) / this.fps;
+        ctx.rng.s = ctx.rng.seed;
         probe.clear();
         this.def.render(ctx);
         if (bloomK > 0) probe.bloom(bloomR, bloomK); // 泛光会向外扩散，量测时一并计入
@@ -257,6 +310,8 @@ export class EffectInstance {
     c.frame = f;
     c.frames = this.frames;
     c.time = (t * this.frames) / this.fps;
+    // 每帧重新从同一条随机流起点出发；init 或乱序渲染不会改变这一帧。
+    c.rng.s = c.rng.seed;
     this.surface.clear();
     this.def.render(c);
     const post = this.adv;
@@ -265,19 +320,19 @@ export class EffectInstance {
     return this.out;
   }
 
+  /** 独立持有某帧的像素；renderFrame() 的快速路径会复用缓冲，缓存/异步调用请用此方法 */
+  snapshot(i) {
+    const { w, h, data } = this.renderFrame(i);
+    return { w, h, data: data.slice() };
+  }
+
   /** 渲染单帧并按整数倍放大（导出单帧用） */
   renderFrameScaled(i, scale = this.adv.scale) {
     const k = Math.max(1, Math.round(scale));
     const fr = this.renderFrame(i);
     const w = fr.w * k, h = fr.h * k;
     const data = new Uint8ClampedArray(w * h * 4);
-    for (let y = 0; y < h; y++) {
-      const sy = (y / k) | 0;
-      for (let x = 0; x < w; x++) {
-        const si = (sy * fr.w + ((x / k) | 0)) * 4, di = (y * w + x) * 4;
-        data[di] = fr.data[si]; data[di + 1] = fr.data[si + 1]; data[di + 2] = fr.data[si + 2]; data[di + 3] = fr.data[si + 3];
-      }
-    }
+    blitScaledFrame(fr.data, fr.w, fr.h, k, data, w);
     return { w, h, data };
   }
 
@@ -288,14 +343,7 @@ export class EffectInstance {
     const data = new Uint8ClampedArray(fw * n * fh * 4);
     for (let f = 0; f < n; f++) {
       const fr = this.renderFrame(f).data;
-      for (let y = 0; y < fh; y++) {
-        const sy = (y / k) | 0;
-        for (let x = 0; x < fw; x++) {
-          const si = (sy * this.w + ((x / k) | 0)) * 4;
-          const di = (y * fw * n + f * fw + x) * 4;
-          data[di] = fr[si]; data[di + 1] = fr[si + 1]; data[di + 2] = fr[si + 2]; data[di + 3] = fr[si + 3];
-        }
-      }
+      blitScaledFrame(fr, this.w, this.h, k, data, fw * n, f * fw);
     }
     return { w: fw * n, h: fh, data };
   }

@@ -1,14 +1,23 @@
 // 颜色工具：颜色统一用 [r,g,b]（0..1 浮点）表示
 
 export function hex(str) {
-  if (Array.isArray(str)) return str;
-  let h = String(str).replace('#', '');
+  if (Array.isArray(str)) {
+    if (str.length < 3 || !str.slice(0, 3).every(Number.isFinite)) {
+      throw new TypeError('颜色数组必须包含三个有限数值 [r, g, b]');
+    }
+    return str;
+  }
+  let h = String(str).trim().replace(/^#/, '');
   if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  if (!/^[0-9a-f]{6}$/i.test(h)) throw new TypeError(`无效颜色 ${String(str)}：应使用 #rgb 或 #rrggbb`);
   const n = parseInt(h, 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
 export function toHex(c) {
+  if (!c || c.length < 3 || ![c[0], c[1], c[2]].every(Number.isFinite)) {
+    throw new TypeError('toHex 需要三个有限数值 [r, g, b]');
+  }
   const v = (x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, '0');
   return '#' + v(c[0]) + v(c[1]) + v(c[2]);
 }
@@ -42,6 +51,13 @@ export function hueShift(c, deg) {
  * 返回 (t, out?) => [r,g,b,a]，t 超出范围时钳制到两端
  */
 export function ramp(stops) {
+  if (!Array.isArray(stops) || stops.length === 0) throw new RangeError('ramp 至少需要一个颜色停靠点');
+  for (const stop of stops) {
+    if (!Array.isArray(stop) || stop.length < 2 || !Number.isFinite(stop[0])) {
+      throw new TypeError('ramp 停靠点必须为 [有限位置, 颜色, 可选透明度]');
+    }
+    if (stop[2] !== undefined && !Number.isFinite(stop[2])) throw new TypeError('ramp 透明度必须是有限数值');
+  }
   const st = stops.map(([pos, col, a = 1]) => [pos, hex(col), a]).sort((p, q) => p[0] - q[0]);
   return (t, out = [0, 0, 0, 0]) => {
     if (t <= st[0][0]) { const s = st[0]; out[0] = s[1][0]; out[1] = s[1][1]; out[2] = s[1][2]; out[3] = s[2]; return out; }

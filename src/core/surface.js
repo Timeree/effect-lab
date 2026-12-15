@@ -122,6 +122,32 @@ export class Surface {
     }
   }
 
+  /** 旋转椭圆：rx/ry 为水平/垂直半径，rotation 为弧度；soft 为边缘柔化比例 */
+  ellipse(x, y, rx, ry, col, alpha = 1, soft = 0.2, additive = false, rotation = 0) {
+    col = rgb(col);
+    const cx = this.X(x), cy = this.Y(y);
+    const a = Math.max(0, rx) * this.unit, b = Math.max(0, ry) * this.unit;
+    if (a <= 0 || b <= 0 || alpha <= 0) return;
+    const c = Math.cos(rotation), sn = Math.sin(rotation);
+    const ex = Math.sqrt(a * a * c * c + b * b * sn * sn);
+    const ey = Math.sqrt(a * a * sn * sn + b * b * c * c);
+    const x0 = Math.max(0, Math.floor(cx - ex)), x1 = Math.min(this.w - 1, Math.ceil(cx + ex));
+    const y0 = Math.max(0, Math.floor(cy - ey)), y1 = Math.min(this.h - 1, Math.ceil(cy + ey));
+    const inner = 1 - Math.max(0, Math.min(1, soft));
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const u = (dx * c + dy * sn) / a;
+        const v = (dy * c - dx * sn) / b;
+        const d = Math.sqrt(u * u + v * v);
+        if (d >= 1) continue;
+        const edge = soft > 0 && d > inner ? smoothstep(1, inner, d) : 1;
+        this.putPx(px, py, col, edge * alpha, additive);
+      }
+    }
+  }
+
   /** 圆环：radius 为中心半径，width 为环宽，soft 为环内柔化比例（1 = 完全平滑） */
   ring(x, y, radius, width, col, alpha = 1, soft = 1, additive = true) {
     col = rgb(col);
@@ -164,6 +190,17 @@ export class Surface {
         const a = v * alpha * (tail > 0 ? 1 - tail * seg[1] : 1);
         this.putPx(px, py, col, a, additive);
       }
+    }
+  }
+
+  /** 连续折线；points 为 [[x,y], ...]，closed 闭合，发光线在节点处会自然叠亮 */
+  polyline(points, width, col, alpha = 1, additive = false, closed = false, soft = 0.5) {
+    if (!points || points.length < 2 || width <= 0 || alpha <= 0) return;
+    col = rgb(col);
+    const count = closed ? points.length : points.length - 1;
+    for (let i = 0; i < count; i++) {
+      const a = points[i], b = points[(i + 1) % points.length];
+      this.line(a[0], a[1], b[0], b[1], width, col, alpha, additive, 0, soft);
     }
   }
 
@@ -268,6 +305,11 @@ export class Surface {
   field() {
     if (!this.heat) this.heat = new Float32Array(this.w * this.h);
     return this.heat;
+  }
+
+  /** 清空热度层，保留已绘制的 RGBA，用于同一帧内给不同标量场分别上色。 */
+  clearHeat() {
+    if (this.heat) this.heat.fill(0);
   }
 
   /** 像素级累加标量场 */
