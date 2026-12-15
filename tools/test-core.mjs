@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { createEffect, defineEffect, Surface } from '../src/core/index.js';
-import { fbm2, pfbm2, ridged2, worley2 } from '../src/core/noise.js';
+import { fbm2, noise3, pfbm2, ridged2, worley2 } from '../src/core/noise.js';
 import { RNG } from '../src/core/rng.js';
 import { hash2, mod, sdSegment, smoothstep } from '../src/core/util.js';
 import { eachParticle, spawn, step } from '../src/core/particles.js';
 import { energyRamp, hex, hueShift, ramp, toHex } from '../src/core/color.js';
 import { nebulaHeat } from '../src/effects/_tools/cosmos.js';
 import meteorTrail from '../src/effects/misc/meteortrail.js';
+import exp116 from '../src/effects/experimental/gid116.js';
+import exp132 from '../src/effects/experimental/gid132.js';
 
 const layers = new Surface(16, 16);
 layers.clearHeat();
@@ -104,6 +106,45 @@ assert.equal(fbm2(0.3, 0.7, 0), 0.5);
 assert.equal(pfbm2(0.3, 0.7, 3, 0), 0.5);
 assert.equal(ridged2(0.3, 0.7, 0), 0.5);
 assert.ok(Number.isFinite(fbm2(0.3, 0.7, Infinity)), '非有限 octave 输入不得产生 NaN');
+
+function legacyNoise3(x, y, z = 0, seed = 0, px = 0, py = 0, pz = 0) {
+  const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+  const wrap = (v, period) => period > 0 ? ((v % period) + period) % period : v;
+  const lattice = (ix, iy, iz) => hash2(wrap(ix, px) + wrap(iz, pz) * 57, wrap(iy, py) + wrap(iz, pz) * 131, seed);
+  const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
+  const fx = fade(x - x0), fy = fade(y - y0), fz = fade(z - z0);
+  const a = lattice(x0, y0, z0), b = lattice(x0 + 1, y0, z0);
+  const c = lattice(x0, y0 + 1, z0), d = lattice(x0 + 1, y0 + 1, z0);
+  const e = lattice(x0, y0, z0 + 1), f = lattice(x0 + 1, y0, z0 + 1);
+  const g = lattice(x0, y0 + 1, z0 + 1), h = lattice(x0 + 1, y0 + 1, z0 + 1);
+  const ab = a + (b - a) * fx, cd = c + (d - c) * fx, ef = e + (f - e) * fx, gh = g + (h - g) * fx;
+  const abcd = ab + (cd - ab) * fy, efgh = ef + (gh - ef) * fy;
+  return abcd + (efgh - abcd) * fz;
+}
+for (let i = 0; i < 300; i++) {
+  const x = i * 0.173 - 20, y = i * -0.317 + 11, z = (i % 9) - 4, seed = i % 31, px = i % 5, py = i % 7, pz = i % 3;
+  assert.equal(noise3(x, y, z, seed, px, py, pz), legacyNoise3(x, y, z, seed, px, py, pz), `整数 z 噪声快路径必须与旧实现一致：${i}`);
+}
+function legacyPfbm2(x, y, period, octaves = 3, seed = 0, gain = 0.5) {
+  let amp = 0.5, sum = 0, norm = 0, frequency = 1;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * legacyNoise3(x * frequency, y * frequency, 0, seed + i * 101, period * frequency, period * frequency, 0);
+    norm += amp;
+    frequency *= 2;
+    amp *= gain;
+  }
+  return sum / norm;
+}
+for (const effectDef of [exp116, exp132]) for (const size of [64, 96]) {
+  const optimized = createEffect(effectDef, { size }, { fit: false });
+  const reference = createEffect(effectDef, { size }, { fit: false });
+  const seed = reference.ctx.noise.seed;
+  reference.ctx.noise.pfbm2 = (x, y, period, octaves = 3) => legacyPfbm2(x, y, period, octaves, seed);
+  for (let frame = 0; frame < optimized.frames; frame++) {
+    assert.deepEqual(optimized.snapshot(frame).data, reference.snapshot(frame).data,
+      `${effectDef.id} ${size}px 第 ${frame} 帧必须与旧噪声实现逐像素一致`);
+  }
+}
 
 function referenceWorley(x, y, seed, period = 0, radius = 6) {
   const wrapCell = (v) => period > 0 ? ((v % period) + period) % period : v;

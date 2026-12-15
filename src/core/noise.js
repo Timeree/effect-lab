@@ -13,6 +13,14 @@ function lattice(x, y, z, seed, px, py, pz) {
 export function noise3(x, y, z = 0, seed = 0, px = 0, py = 0, pz = 0) {
   const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
   const fx = fade(x - x0), fy = fade(y - y0), fz = fade(z - z0);
+  // At an integer z, fz is exactly zero. Only the lower z lattice plane
+  // contributes, so skip the four upper-plane hashes used by the 3D path.
+  if (fz === 0) {
+    const a = lattice(x0, y0, z0, seed, px, py, pz), b = lattice(x0 + 1, y0, z0, seed, px, py, pz);
+    const c = lattice(x0, y0 + 1, z0, seed, px, py, pz), d = lattice(x0 + 1, y0 + 1, z0, seed, px, py, pz);
+    const ab = a + (b - a) * fx, cd = c + (d - c) * fx;
+    return ab + (cd - ab) * fy;
+  }
   const a = lattice(x0, y0, z0, seed, px, py, pz), b = lattice(x0 + 1, y0, z0, seed, px, py, pz);
   const c = lattice(x0, y0 + 1, z0, seed, px, py, pz), d = lattice(x0 + 1, y0 + 1, z0, seed, px, py, pz);
   const e = lattice(x0, y0, z0 + 1, seed, px, py, pz), f = lattice(x0 + 1, y0, z0 + 1, seed, px, py, pz);
