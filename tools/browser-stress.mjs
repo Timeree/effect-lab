@@ -187,12 +187,20 @@ try {
         }
         return result;
       })()`);
-      livePlayback.push(...results);
-      console.log(JSON.stringify({playbackCategory:category,effects:results.length,stalled:results.filter(r=>!r.advanced).map(r=>r.id)}));
-      fs.writeFileSync(path.join(output,'playback.json'),JSON.stringify(livePlayback,null,2));
+    livePlayback.push(...results);
+    console.log(JSON.stringify({playbackCategory:category,effects:results.length,stalled:results.filter(r=>!r.advanced).map(r=>r.id)}));
+    fs.writeFileSync(path.join(output,'playback.json'),JSON.stringify(livePlayback,null,2));
     }
     assert.equal(livePlayback.length,156);
     assert.ok(livePlayback.every(item=>item.advanced),'每个特效都必须实际推进播放帧');
+    for (const id of ['exp.116','exp.132']) {
+      const effect = livePlayback.find((item) => item.id === id);
+      assert.ok(effect, `完整播放审计必须包含 ${id}`);
+      assert.equal(effect.observed, effect.frames, `${id} 在节流播放中不得漏帧`);
+    }
+    const meteor = livePlayback.find((item) => item.id === 'misc.meteortrail');
+    assert.ok(meteor, '完整播放审计必须包含流星雨');
+    assert.equal(meteor.emptyFrames.length, 0, '流星雨整轮播放不得出现全透明帧');
   }
   await evaluate(`__fxList.onOpen('light.prism')`);
   await delay(250);
