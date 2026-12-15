@@ -12,6 +12,7 @@ const arg = (key, fallback) => {
 };
 const duration = Number(arg('duration', 120000));
 const baseURL = arg('url', 'http://127.0.0.1:5199/');
+const allPlayback = process.argv.includes('--all-playback');
 assert.ok(Number.isFinite(duration) && duration >= 1000);
 const output = fs.mkdtempSync('/tmp/opencode/effectlab-stress-');
 const port = 9700 + process.pid % 1000;
@@ -74,7 +75,7 @@ try {
   assert.equal(await evaluate('__fxList.rows.length'), 156);
   assert.equal(await evaluate('__fxList.maxAnim'), 12, '触屏模式动画上限应为 12');
   await evaluate(`(() => {
-    window.stress = { renders: 0, rendersDuringScroll: 0, maxSheets: 0, maxPicked: 0, longTasks: [], sweeps: 0 };
+    window.stress = { renders: 0, rendersDuringScroll: 0, maxSheets: 0, maxPicked: 0, longTasks: [], renderCosts: {}, sweeps: 0 };
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) stress.longTasks.push(+entry.duration.toFixed(1));
     }).observe({ type: 'longtask', buffered: false });
@@ -86,7 +87,12 @@ try {
         row.inst.renderFrame = function(...args) {
           stress.renders++;
           if (performance.now() < __fxList.scrollUntil) stress.rendersDuringScroll++;
-          return render.apply(this, args);
+          const start = performance.now();
+          const result = render.apply(this, args);
+          const ms = performance.now() - start;
+          const cost = stress.renderCosts[row.def.id] ||= { max:0, sum:0, count:0, size:this.w };
+          cost.max = Math.max(cost.max, ms); cost.sum += ms; cost.count++;
+          return result;
         };
         row.inst.stressWrapped = true;
       }
@@ -136,7 +142,7 @@ try {
   assert.equal(samples.at(-1).missingVisiblePosters, 0, '停滚后可见卡片须补齐海报');
   const image = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(output, 'mobile-library.png'), Buffer.from(image.data, 'base64'));
-  const livePlayback = await evaluate(`(async () => {
+  let livePlayback = await evaluate(`(async () => {
     const reps = [
       ['light','light.prism'],['flash','flash.crosscut'],['muzzle','muzzle.ion'],
       ['explosion','explosion.petals'],['shockwave','shockwave.echo'],['shield','shield.iris'],
@@ -151,6 +157,43 @@ try {
     }
     return result;
   })()`);
+  if (allPlayback) {
+    livePlayback = [];
+    const categories = await evaluate(`[...new Set(__fxList.rows.map(r=>r.def.category))]`);
+    for (const category of categories) {
+      const results = await evaluate(`(async () => {
+        const defs=__fxList.rows.map(r=>r.def).filter(d=>d.category===${JSON.stringify(category)});
+        const result=[];
+        for (const def of defs) {
+          __fxList.onOpen(def.id);
+          const seen=new Set(), empty=new Set(), gaps=[];
+          let last=performance.now();
+          const preview=document.querySelector('#preview'), scrub=document.querySelector('#scrub');
+          const sample=()=>{
+            const now=performance.now(); gaps.push(now-last); last=now;
+            const frame=Number(scrub.value); seen.add(frame);
+            const data=preview.getContext('2d').getImageData(0,0,preview.width,preview.height).data;
+            let alpha=0; for(let i=3;i<data.length;i+=4)alpha+=data[i];
+            if(alpha===0)empty.add(frame);
+          };
+          const observer=new MutationObserver(sample);
+          observer.observe(scrub,{attributes:true,attributeFilter:['aria-valuetext']});
+          // Observe at least one entire natural cycle plus its end hold.
+          const ms=Math.max(1800,(def.frames||12)/def.fps*1000+(def.hold||0)*1000+600);
+          await new Promise(r=>setTimeout(r,ms));
+          observer.disconnect();
+          result.push({category:def.category,id:def.id,frames:def.frames||12,observed:seen.size,
+            advanced:seen.size>=2,emptyFrames:[...empty],maxFrameGap:+Math.max(0,...gaps).toFixed(1),duration:Math.round(ms)});
+        }
+        return result;
+      })()`);
+      livePlayback.push(...results);
+      console.log(JSON.stringify({playbackCategory:category,effects:results.length,stalled:results.filter(r=>!r.advanced).map(r=>r.id)}));
+      fs.writeFileSync(path.join(output,'playback.json'),JSON.stringify(livePlayback,null,2));
+    }
+    assert.equal(livePlayback.length,156);
+    assert.ok(livePlayback.every(item=>item.advanced),'每个特效都必须实际推进播放帧');
+  }
   await evaluate(`__fxList.onOpen('light.prism')`);
   await delay(250);
   await evaluate(`document.querySelector('#btn-export').click()`);

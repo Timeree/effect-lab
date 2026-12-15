@@ -16,17 +16,21 @@ export default defineEffect({
   post: { levels: 9, dither: 0.5, bloom: 0.18 },
   init(c) {
     const r = c.fork('meteors');
-    // Integer cycles per loop make modulo-wrapped travel land on the same
-    // position at t=0 and t=1, so the continuous animation closes cleanly.
-    c.meteors = Array.from({ length: 8 }, () => ({ x: r.range(-1.3, 1.3), y: r.range(-0.9, 0.9), phase: r.next(), speed: r.int(1, 2), size: r.range(0.65, 1.25) }));
+    // Keep only small per-lane offsets random. Evenly spaced phase sampling
+    // prevents all meteors from wrapping offscreen at the same time.
+    c.meteors = Array.from({ length: 8 }, () => ({ phaseJitter: r.range(-0.025, 0.025), laneJitter: r.range(-0.035, 0.035), size: r.range(0.65, 1.25) }));
   },
   render(c) {
     const { s, t, p } = c, col = c.color('color'), core = c.color('core');
     const angle = clamp(p.angle, -1.4, 1.4), dx = Math.cos(angle), dy = Math.sin(angle);
     const n = clamp(Math.round(p.meteors), 2, 8);
+    const vx = -dx * 2.6, vy = -dy * 2.1, travel = Math.hypot(vx, vy);
+    const ux = vx / travel, uy = vy / travel, nx = -uy, ny = ux;
     for (let i = 0; i < n; i++) {
-      const q = c.meteors[i], u = (t * q.speed + q.phase) % 1;
-      const x = q.x - dx * u * 2.6, y = q.y - dy * u * 2.1;
+      const q = c.meteors[i];
+      const lane = (n <= 1 ? 0 : -0.5 + (i / (n - 1)) * 1.0) + q.laneJitter;
+      const u = (t + i / n + q.phaseJitter + 1) % 1;
+      const x = -vx * 0.5 + nx * lane + vx * u, y = -vy * 0.5 + ny * lane + vy * u;
       const tx = x - dx * p.length * q.size, ty = y - dy * p.length * q.size;
       const alpha = Math.sin(Math.PI * u);
       s.line(tx, ty, x, y, 0.026 * q.size, col, 0.78 * alpha, true, 0.9);

@@ -6,6 +6,7 @@ import { hash2, mod, sdSegment, smoothstep } from '../src/core/util.js';
 import { eachParticle, spawn, step } from '../src/core/particles.js';
 import { energyRamp, hex, hueShift, ramp, toHex } from '../src/core/color.js';
 import { nebulaHeat } from '../src/effects/_tools/cosmos.js';
+import meteorTrail from '../src/effects/misc/meteortrail.js';
 
 const layers = new Surface(16, 16);
 layers.clearHeat();
@@ -25,6 +26,25 @@ layers.clear();
 nebulaHeat(layers, { pfbm2: () => 0.8 }, 0, { radius: 0.95 });
 assert.equal(layers.heat[0], 0, '有限星云的角落应透明');
 assert.ok(layers.heat[8 * 16 + 8] > 0, '有限星云保留中心');
+
+const meteor = createEffect(meteorTrail);
+for (let frame = 0; frame < meteor.frames; frame++) {
+  const pixels = meteor.snapshot(frame).data;
+  assert.ok(pixels.some((value, index) => index % 4 === 3 && value > 0), `流星雨第 ${frame} 帧不应全空`);
+}
+const meteorAt = (t) => {
+  const c = meteor.ctx;
+  c.t = t; c.frame = 0; c.rng.s = c.rng.seed; meteor.surface.clear(); meteorTrail.render(c);
+  return meteor.surface.data.slice();
+};
+assert.deepEqual(meteorAt(0), meteorAt(1), '流星雨连续时间循环端点应一致');
+for (const meteors of [2, 5, 8]) for (const angle of [-1.4, -0.72, 0, 0.72, 1.4]) for (const length of [0.2, 0.8]) {
+  const edge = createEffect(meteorTrail, { meteors, angle, length });
+  for (let frame = 0; frame < edge.frames; frame++) {
+    const pixels = edge.snapshot(frame).data;
+    assert.ok(pixels.some((value, index) => index % 4 === 3 && value > 0), `流星雨边界 ${meteors}/${angle}/${length} 第 ${frame} 帧不应全空`);
+  }
+}
 
 const def = defineEffect({
   id: 'test.core', name: '核心测试', category: 'misc', loop: true, bleed: true,
