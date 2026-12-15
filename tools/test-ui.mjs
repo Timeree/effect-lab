@@ -49,6 +49,13 @@ try {
   });
   returning._pumpStep();
   assert.equal(rebuilt, 1, '返回视口后从保留海报恢复动画建表');
+  const coarseRow = { slow:false, size:64, cost:0, needRebuild:false };
+  EffectList.prototype._adapt.call({}, coarseRow, 120);
+  assert.equal(coarseRow.slow, false, '已是低分辨率的触屏卡片不应触发同尺寸重建');
+  assert.equal(coarseRow.needRebuild, false);
+  const desktopRow = { slow:false, size:96, cost:0, needRebuild:false };
+  EffectList.prototype._adapt.call({}, desktopRow, 120);
+  assert.equal(desktopRow.needRebuild, true, '桌面重特效仍请求降档重建');
 } finally {
   if (previousDocument === undefined) delete globalThis.document;
   else globalThis.document = previousDocument;

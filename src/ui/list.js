@@ -11,7 +11,7 @@ import { createEffect, CATEGORY_MAP } from '../core/index.js';
 import { h } from './dom.js';
 
 const THUMB = 96; // 缩略图渲染长边（桌面）
-const THUMB_COARSE = 80; // 触屏设备略小，省内存也省 GPU
+const THUMB_COARSE = 64; // 触屏缩略图降低单帧主线程峰值
 const THUMB_SLOW = 64; // 逐帧很重的特效再降一档
 // 精灵表帧数上限：特效最多 28 帧，直接全量出帧，不再等距抽帧。
 // 抽帧会让动作一跳一跳（28 帧砍到 12 帧尤其明显），而整张表只上传一次，
@@ -471,7 +471,7 @@ export class EffectList {
   /** 单帧太贵就降一档分辨率重来 */
   _adapt(r, cost) {
     r.cost = r.cost ? r.cost * 0.7 + cost * 0.3 : cost;
-    if (r.slow || r.cost <= 26) return;
+    if (r.slow || r.cost <= 26 || r.size <= THUMB_SLOW) return;
     // 建表途中不换尺寸（会把正在写的大缓冲作废）；等这一轮建完再降级，
     // 由 _build 的收尾处调用 _demote。
     r.slow = true;
