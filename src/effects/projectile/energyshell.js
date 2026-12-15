@@ -21,7 +21,7 @@ export default defineEffect({
   ],
   post: { levels: 9, dither: 0.55, bloom: 0.35 },
   init(c) {
-    c.sparks = spawn(c.fork('sparks'), 24, (r) => ({
+    c.sparks = spawn(c.fork('sparks'), 32, (r) => ({
       ph: r.range(0, 1), x: r.range(-0.32, 0.32), sz: r.range(0.01, 0.03), b: r.range(0.35, 1),
     }));
   },

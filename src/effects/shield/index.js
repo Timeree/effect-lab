@@ -5,5 +5,7 @@ import shieldHit from './hit.js';
 import shieldCharge from './charge.js';
 import shieldBreak from './break.js';
 import shieldRune from './rune.js';
+import petals from './petals.js';
+import iris from './iris.js';
 
-export default [shieldHex, shieldBubble, shieldHit, shieldCharge, shieldBreak, shieldRune];
+export default [shieldHex, shieldBubble, shieldHit, shieldCharge, shieldBreak, shieldRune, petals, iris];

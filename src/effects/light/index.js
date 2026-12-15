@@ -8,5 +8,7 @@ import lightHalo from './halo.js';
 import lightPulse from './pulse.js';
 import plasmaVortex from './plasmavortex.js';
 import pulsar from './pulsar.js';
+import prism from './prism.js';
+import caustics from './caustics.js';
 
-export default [lightRays, lightBeam, lightFlare, lightAura, lightLaser, lightSparkle, lightHalo, lightPulse, plasmaVortex, pulsar];
+export default [lightRays, lightBeam, lightFlare, lightAura, lightLaser, lightSparkle, lightHalo, lightPulse, plasmaVortex, pulsar, prism, caustics];

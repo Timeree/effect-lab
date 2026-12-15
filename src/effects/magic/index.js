@@ -17,5 +17,8 @@ import levelUp from './levelup.js';
 import warpGate from './warpgate.js';
 import reassemble from './reassemble.js';
 import rift from './rift.js';
+import gravityWell from './gravitywell.js';
+import orbitals from './orbitals.js';
+import lotusbloom from './lotusbloom.js';
 
-export default [magicCircle, magicPortal, magicLightning, magicSummon, magicHeal, magicCharge, magicRune, magicTeleport, magicBuff, magicFrost, arcaneMatrix, elementBurst, iceCrystal, thorns, levelUp, warpGate, reassemble, rift];
+export default [magicCircle, magicPortal, magicLightning, magicSummon, magicHeal, magicCharge, magicRune, magicTeleport, magicBuff, magicFrost, arcaneMatrix, elementBurst, iceCrystal, thorns, levelUp, warpGate, reassemble, rift, gravityWell, orbitals, lotusbloom];

@@ -6,5 +6,7 @@ import rail from './rail.js';
 import magic from './magic.js';
 import rocket from './rocket.js';
 import gun from './gun.js';
+import ion from './ion.js';
+import flamefan from './flamefan.js';
 
-export default [shotgun, plasma, laser, rail, magic, rocket, gun];
+export default [shotgun, plasma, laser, rail, magic, rocket, gun, ion, flamefan];

@@ -1,4 +1,4 @@
-import { defineEffect, TAU, clamp, mix, energyRamp } from '../../core/index.js';
+import { defineEffect, TAU, clamp, mix, hex, energyRamp } from '../../core/index.js';
 import { spiralHeat, makeStars, drawStars, spiralIn, eachSpiralIn, nebulaHeat, voidRamp } from '../_tools/index.js';
 
 // GID-132 引力奇点：黑洞事件视界、光子环、引力透星光弧、吸积盘与坠入物质，可无缝循环
@@ -34,8 +34,9 @@ export default defineEffect({
     // 背景星场
     drawStars(s, c.stars, t, mix(col, core, 0.4), core, 0.75, 0.9);
     // 微弱背景星云
-    nebulaHeat(s, noise, t, { freq: 2.4, warp: 0.24, P: 2, cover: 0.55, contrast: 1.0, gain: 0.4, oct: 3 });
-    s.emit(voidRamp(mix(acc, '#05030c', 0.3)), true, 0.6);
+    nebulaHeat(s, noise, t, { freq: 2.4, warp: 0.24, P: 2, cover: 0.55, contrast: 1.0, gain: 0.4, oct: 3, radius: 0.95 });
+    s.emit(voidRamp(mix(acc, hex('#05030c'), 0.3)), true, 0.6);
+    s.clearHeat();
     // 引力透星光弧：绕着视界的细弧（缓慢整转）
     for (let i = 0; i < 3; i++) {
       const a0 = t * TAU / 3 + (i / 3) * TAU;

@@ -1,4 +1,4 @@
-import { defineEffect, TAU, clamp, mix } from '../../core/index.js';
+import { defineEffect, TAU, clamp, mix, hex } from '../../core/index.js';
 import { nebulaHeat, voidRamp, dustMotes, eachDust, spiralIn, eachSpiralIn } from '../_tools/index.js';
 
 // GID-125 暗影触手：雾气中蠕动的暗影触手，幽紫边缘光、发光尖端与环绕暗孢子，可无缝循环
@@ -38,7 +38,7 @@ export default defineEffect({
     const fr = c.rngAt(c.frame * 43 + 7);
     // 背景：暗雾翻涌（低亮度，给触手做底）
     nebulaHeat(s, noise, t, { freq: 2.3, warp: 0.3, P: 2, cover: 0.5, contrast: 1.1, gain: 0.5, oct: 3 });
-    s.emit(voidRamp(mix(col, '#05030c', 0.4)), true, 0.6);
+    s.emit(voidRamp(mix(col, hex('#05030c'), 0.4)), true, 0.6);
     // 触手：从中心伸出的弯曲暗影，周期性蠕动
     const L = clamp(p.length, 0.3, 0.9);
     const wr = clamp(p.writhe, 0, 1);

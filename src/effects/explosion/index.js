@@ -14,5 +14,7 @@ import magma from './magma.js';
 import annihilation from './annihilation.js';
 import energyFlash from './energyflash.js';
 import ringLight from './ringlight.js';
+import petals from './petals.js';
+import implosion from './implosion.js';
 
-export default [fire, plasma, energy, debris, chain, pixel, smoke, ground, crater, supernova, multiburst, sympathy, magma, annihilation, energyFlash, ringLight];
+export default [fire, plasma, energy, debris, chain, pixel, smoke, ground, crater, supernova, multiburst, sympathy, magma, annihilation, energyFlash, ringLight, petals, implosion];
