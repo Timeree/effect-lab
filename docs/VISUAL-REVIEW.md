@@ -48,7 +48,23 @@ Chromium headless、390×844 CSS px、触屏媒体查询、4 倍 CPU 节流；�
 
 最终 120 秒滚动及分类播放报告：`/tmp/opencode/effectlab-stress-6oWK8R/report.json`；取消后立即重开回归：`/tmp/opencode/effectlab-stress-0yzlb1/report.json`。均为临时产物，可由脚本重新生成。
 
-异步化前大图集导出曾产生约 1388ms 同步长任务；现已逐帧让出主线程。80px 的 120 秒压力轮次曾观察到最长约 189ms 长任务；改为触屏 64px 后，最终 15 秒压力样本最高约 174ms。真实低端设备与 GPU 内存峰值仍需专门验收。
+异步化前大图集导出曾产生约 1388ms 同步长任务；现已逐帧让出主线程。旧列表路径的 4 倍 CPU 样本曾有约 112ms 的海报/建表队列任务。当前拆分后的列表滚动与停滚补图阶段没有浏览器长任务；详情播放和导出仍可能出现约 105ms 长任务。真实低端设备与 GPU 内存峰值仍需专门验收。
+
+## 列表海报与预热调度复核
+
+```sh
+node tools/browser-stress.mjs --duration 120000
+```
+
+海报候选改为每个空闲回调最多渲染一帧；先填首张海报，再改善覆盖度。停滚计时器不再同步循环补图。精灵表移除重复试渲染，测得重帧后立即降档；触屏基础尺寸为 48px，重帧降至 32px，缩略图细节相应减少。每次空闲回调只处理一张卡的 8ms 软预算建表批次，之后轮转。
+
+- 390×844、4 倍 CPU 节流、120 秒/25 次折返：`_poster` 最大约 48.7ms、`_pumpStep` 最大约 49.3ms、`_build` 最大约 23.0ms；列表阶段 50ms 长任务为 0。基线 15 秒样本分别为 66.4ms、112.4ms、112.4ms，有 10 个长任务。
+- 滚动采样时可见海报缺失为 0–10（滚动期间暂停绘制）；停滚 2 秒后缺失为 0，滚动期间同步渲染为 0。实例采样 0–16 个，同时入选动画最多 10 张。
+- 桌面、静态预览、减少动态偏好、无 `requestIdleCallback` 的定时器降级路径均补齐可见海报；桌面/触屏两组 `light.rays`、`light.beam`、`exp.116`、`exp.132` 图集与同尺寸参考逐像素一致，共 8 组/104 帧。静态与减少动态模式不生成动画表。
+- 同轮详情播放/大图集导出仍有约 105ms 长任务；该耗时不在列表滚动和停滚补图阶段。
+- 当前执行环境没有 ADB 连接的 Android 设备，因此本轮只有桌面 Chromium CPU 节流证据，没有真实低端手机数据。
+
+120 秒报告与截图：`/tmp/opencode/effectlab-stress-ThA0LI/`；基线：`/tmp/opencode/effectlab-stress-D4EbOJ/report.json`；浏览器边界及像素对照：`/tmp/opencode/effectlab-gallery-V1JgNJ/report.json`。15 秒/全库播放复审：`/tmp/opencode/effectlab-stress-6hiJoF/report.json`，156 个效果均观察到全部定义帧。
 
 ## 噪声场渲染性能复核
 
@@ -80,4 +96,4 @@ node tools/browser-stress.mjs --duration 15000 --all-playback
 - 触屏列表分辨率调整前，80px 渲染全库定向基准最慢帧 37.01ms；64px 为 22.65ms，约减少 39%。CPU 节流浏览器压力样本的最大长任务为 105ms。
 - 同轮图集导出仍保持响应：`15360×512`、约 1.92 秒、像素差 0；20ms 心跳执行 42 次，最大间隔约 105ms；取消后无遗留帧任务。
 
-优化后全库播放和 15 秒移动滚动报告：`/tmp/opencode/effectlab-stress-TIBzUC/report.json`。噪声路径优化前的完整回归报告：`/tmp/opencode/effectlab-stress-RWTNG5/report.json`。桌面 native 像素一致性与帧耗时对照见本页「噪声场渲染性能复核」。
+噪声优化后全库播放和 15 秒移动滚动报告：`/tmp/opencode/effectlab-stress-TIBzUC/report.json`；列表调度优化后的复审：`/tmp/opencode/effectlab-stress-6hiJoF/report.json`。桌面 native 像素一致性与帧耗时对照见本页「噪声场渲染性能复核」。

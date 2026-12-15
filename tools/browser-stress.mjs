@@ -75,7 +75,7 @@ try {
   assert.equal(await evaluate('__fxList.rows.length'), 156);
   assert.equal(await evaluate('__fxList.maxAnim'), 12, '触屏模式动画上限应为 12');
   await evaluate(`(() => {
-    window.stress = { renders: 0, rendersDuringScroll: 0, maxSheets: 0, maxPicked: 0, longTasks: [], renderCosts: {}, sweeps: 0 };
+    window.stress = { renders: 0, rendersDuringScroll: 0, maxSheets: 0, maxPicked: 0, longTasks: [], renderCosts: {}, uiTaskCosts: {}, sweeps: 0 };
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) stress.longTasks.push(+entry.duration.toFixed(1));
     }).observe({ type: 'longtask', buffered: false });
@@ -98,6 +98,19 @@ try {
       }
       return ready;
     };
+    for (const name of ['_poster', '_pumpStep', '_build']) {
+      const originalMethod = __fxList[name];
+      __fxList[name] = function(...args) {
+        const start = performance.now();
+        const result = originalMethod.apply(this, args);
+        const ms = performance.now() - start;
+        const cost = stress.uiTaskCosts[name] ||= { max:0, sum:0, count:0, over16:0, over50:0 };
+        cost.max = Math.max(cost.max, ms); cost.sum += ms; cost.count++;
+        if (ms > 16) cost.over16++;
+        if (ms > 50) cost.over50++;
+        return result;
+      };
+    }
   })()`);
   const takeSample = async (stage) => {
     const snapshot = await evaluate(`({ stage: ${JSON.stringify(stage)}, scrollY, width: innerWidth,
@@ -109,7 +122,10 @@ try {
     const { metrics } = await send('Performance.getMetrics');
     snapshot.heapBytes = metrics.find((entry) => entry.name === 'JSHeapUsedSize')?.value;
     samples.push(snapshot);
-    console.log(JSON.stringify({ stage, heapMB: +(snapshot.heapBytes / 1048576).toFixed(1), sheets: snapshot.sheets, sheetMB: +(snapshot.sheetBytes / 1048576).toFixed(1), rendersDuringScroll: snapshot.rendersDuringScroll }));
+    console.log(JSON.stringify({ stage, heapMB: +(snapshot.heapBytes / 1048576).toFixed(1), sheets: snapshot.sheets,
+      sheetMB: +(snapshot.sheetBytes / 1048576).toFixed(1), rendersDuringScroll: snapshot.rendersDuringScroll,
+      missingVisiblePosters: snapshot.missingVisiblePosters, longTasks: snapshot.longTasks.length,
+      uiTaskMaxMs: Object.fromEntries(Object.entries(snapshot.uiTaskCosts).map(([name, value]) => [name, +value.max.toFixed(1)])) }));
     return snapshot;
   };
   await delay(1500);
@@ -138,8 +154,9 @@ try {
   }
   await evaluate('clearInterval(stressTimer); scrollTo(0,0)');
   await delay(2000);
-  await takeSample('after-scroll');
-  assert.equal(samples.at(-1).missingVisiblePosters, 0, '停滚后可见卡片须补齐海报');
+  const afterScroll = await takeSample('after-scroll');
+  fs.writeFileSync(path.join(output, 'list.json'), JSON.stringify(afterScroll, null, 2));
+  assert.equal(afterScroll.missingVisiblePosters, 0, '停滚后可见卡片须补齐海报');
   const image = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(output, 'mobile-library.png'), Buffer.from(image.data, 'base64'));
   let livePlayback = await evaluate(`(async () => {
@@ -266,6 +283,7 @@ try {
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ output, exported, pngs, errors }, null, 2));
   assert.equal(errors.length, 0, '浏览器不得出现未捕获异常');
+  assert.equal(afterScroll.longTasks.length, 0, '列表滚动和停滚补海报期间不得出现 50ms 以上长任务');
   assert.ok(samples.every((sample) => sample.scrollWidth <= sample.width), '移动列表不得横向溢出');
   assert.equal(samples.at(-1).rendersDuringScroll, 0, '滚动与滚停缓冲期不得同步渲染列表帧');
   assert.ok(samples.at(-1).maxPicked <= 12);

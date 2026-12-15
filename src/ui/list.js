@@ -11,15 +11,15 @@ import { createEffect, CATEGORY_MAP } from '../core/index.js';
 import { h } from './dom.js';
 
 const THUMB = 96; // 缩略图渲染长边（桌面）
-const THUMB_COARSE = 64; // 触屏缩略图降低单帧主线程峰值
-const THUMB_SLOW = 64; // 逐帧很重的特效再降一档
+const THUMB_COARSE = 48; // 触屏缩略图降低单帧主线程峰值
+const THUMB_SLOW = 64; // 桌面重特效的低分辨率档
+const THUMB_SLOW_COARSE = 32; // 触屏重特效再降一档
 // 精灵表帧数上限：特效最多 28 帧，直接全量出帧，不再等距抽帧。
 // 抽帧会让动作一跳一跳（28 帧砍到 12 帧尤其明显），而整张表只上传一次，
 // 多十几帧的贴图成本可以忽略。幅宽上限只是防止 canvas 过大。
 const MAX_SHEET_FRAMES = 30;
 const SHEET_MAX_W = 4096;
 const WARM = 240; // 视口外仅预热一帧海报的距离
-const BUDGET_MS = 12; // 每个空闲回调用于预渲染的时间预算（一张海报约 3~10ms，够做两三张）
 const TICK_BUDGET = 6; // 单帧播放的时间预算
 const SCROLL_QUIET = 130; // 滚动停下多久后恢复绘制
 const MAX_ANIM = 30; // 同时播放动画的缩略图上限（只算屏幕内，贴图很便宜）
@@ -74,6 +74,7 @@ export class EffectList {
     }
     const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     this.thumb = coarse ? THUMB_COARSE : THUMB;
+    this.slowThumb = coarse ? THUMB_SLOW_COARSE : THUMB_SLOW;
     this.maxAnim = coarse ? 12 : MAX_ANIM;
     this.idle = window.requestIdleCallback
       ? (fn) => window.requestIdleCallback(fn, { timeout: 260 })
@@ -121,47 +122,11 @@ export class EffectList {
         this.dirty = true;
         this._pick();
         this._kick0();
-        // 停手后立刻把屏幕内的白格补上，别等空闲回调（快滚后它会晚 300ms 才跑）
-        this._fillVisible(20);
+        // Render posters through the idle queue; a single heavy card can
+        // exceed the whole interaction budget, so avoid a synchronous batch.
         this._pump();
       }, SCROLL_QUIET + 20);
     }, { passive: true });
-  }
-
-  /**
-   * 把视口内还没画面的卡补上一张单帧海报。
-   * 只在滚动停下后调用：读一帧就要几毫秒到二十毫秒，滚动中同步做会直接卡住。
-   */
-  _fillVisible(limitMs) {
-    if (this.paused || !this.motion || document.hidden) return;
-    const t0 = performance.now();
-    const vh = window.innerHeight || 900;
-    const need = [];
-    for (const r of this.rows) {
-      if (r.poster || !r.anim) continue;
-      need.push(r);
-    }
-    if (!need.length) return;
-    need.sort((a, b) => a.top - b.top);
-    for (const r of need) {
-      // 单帧速描：不比较候选帧，画到哪帧算哪帧，先把白格填上
-      this._quickPoster(r);
-      if (performance.now() - t0 > limitMs) return;
-    }
-  }
-
-  /** 只渲染一帧当海报（比 _poster 快很多，用于补白格） */
-  _quickPoster(r) {
-    if (!this._ensure(r)) return false;
-    const inst = r.inst;
-    const f = inst.loop ? 0 : Math.round((inst.frames - 1) * 0.45);
-    const fr = inst.renderFrame(f);
-    r.image.data.set(fr.data);
-    r.ctx.putImageData(r.image, 0, 0);
-    r.posterFrame = f;
-    r.poster = true;
-    this._adapt(r, 0);
-    return true;
   }
 
   /** 重建网格（切换分类 / 搜索时调用） */
@@ -222,13 +187,13 @@ export class EffectList {
         inst: null, image: null, size: 0,
         // 精灵表：整段动画横向排开，播放时 drawImage 取样
         sheet: null, buf: null, steps: null, sheetDone: 0, sheetTotal: 0,
-        poster: false, picked: false,
+        poster: false, posterProbe: null, picked: false,
         frame: 0,
         visible: false, anim: false, ratio: 0, top: 0,
         slow: false, cost: 0,
         frameCov: null, steps0: null, posterFrame: undefined,
         holdAt: undefined, playRate: 0, playTotal: 0, playFrom: 0, rest: 0,
-        frameAt: 0, holdUntil: 0, lo0: 0, needRebuild: false, rebuilding: false, probed: false,
+        frameAt: 0, holdUntil: 0, lo0: 0, needRebuild: false, rebuilding: false,
       };
       el._row = r;
       this.rows.push(r);
@@ -270,10 +235,10 @@ export class EffectList {
         r.inst = null;
         r.image = null;
         r.buf = null;
+        r.posterProbe = null;
         r.steps = null;
         r.steps0 = null;
         r.frameCov = null;
-        r.probed = false;
       }
     }
   }
@@ -281,7 +246,7 @@ export class EffectList {
   /** 确保实例与画布尺寸就绪（不改动画布已有像素） */
   _ensure(r) {
     if (r.inst) return true;
-    const size = r.slow ? THUMB_SLOW : this.thumb;
+    const size = r.slow ? this.slowThumb : this.thumb;
     r.inst = createEffect(r.def, { ...this.getParams(r.def.id), size }, { fit: false });
     r.size = size;
     const { w, h } = r.inst;
@@ -298,31 +263,51 @@ export class EffectList {
   _poster(r) {
     // Idle callbacks may run during continuous scrolling; defer every frame
     // render until the scroll-quiet timer wakes the list again.
-    if (r.poster || performance.now() < this.scrollUntil || !this._ensure(r)) return false;
-    // 排队期间已经滚远的卡就不要浪费一次渲染了
-    const b = r.el.getBoundingClientRect();
-    if (b.bottom < -WARM || b.top > (window.innerHeight || 900) + WARM) return true;
-    const t0 = performance.now();
-    const inst = r.inst, n = inst.frames;
-    // 候选帧从"最可能有内容"的位置往外扩散：单次特效的高潮在中后段，
-    // 而重特效往往第一张就耗尽预算（见下面的 9ms 上限），起点必须选对，
-    // 否则海报和停帧就落在纯黑的起手帧上 —— 用户看到的"预览错了"。
-    const order = inst.loop ? [0, 0.25, 0.5, 0.75, 0.4, 0.9, 0.1] : [0.45, 0.6, 0.3, 0.75, 0.15, 0.9, 0.05];
-    const ks = n <= 4 ? Array.from({ length: n }, (_, i) => i)
-      : order.map((k) => Math.round((n - 1) * k))
-        .filter((v, i, a) => a.indexOf(v) === i);
-    let bestC = -1, bestF = ks[0];
-    for (const f of ks) {
-      if (performance.now() < this.scrollUntil) break;
-      const fr = inst.renderFrame(f);
-      const c = coverage(fr.data);
-      if (c > bestC) { bestC = c; bestF = f; r.image.data.set(fr.data); }
-      if (performance.now() - t0 > 9) break; // 贵的特效至少保住一张，不再多比较
+    if ((r.poster && !r.posterProbe) || performance.now() < this.scrollUntil) return false;
+    if (!r.posterProbe) {
+      // 排队期间已经滚远的卡就不要浪费一次渲染了。继续扫描时依赖
+      // IntersectionObserver 的候选状态，避免每个候选帧都强制读布局。
+      const b = r.el.getBoundingClientRect();
+      if (b.bottom < -WARM || b.top > (window.innerHeight || 900) + WARM) return false;
+      if (!this._ensure(r)) return false;
+      const inst = r.inst, n = inst.frames;
+      // Start from a likely-content frame and extend the candidate scan over
+      // later idle callbacks. One callback renders at most one frame.
+      const order = inst.loop ? [0, 0.25, 0.5, 0.75, 0.4, 0.9, 0.1] : [0.45, 0.6, 0.3, 0.75, 0.15, 0.9, 0.05];
+      const frames = n <= 4 ? Array.from({ length: n }, (_, i) => i)
+        : order.map((k) => Math.round((n - 1) * k))
+          .filter((v, i, a) => a.indexOf(v) === i);
+      r.posterProbe = { frames, next: 0, bestCoverage: -1, spent: 0 };
     }
-    r.ctx.putImageData(r.image, 0, 0);
-    r.posterFrame = bestF;
-    r.poster = true;
-    this._adapt(r, performance.now() - t0);
+
+    const inst = r.inst;
+    const probe = r.posterProbe;
+    const f = probe.frames[probe.next++];
+    const t0 = performance.now();
+    const fr = inst.renderFrame(f);
+    const c = coverage(fr.data);
+    if (c > probe.bestCoverage) {
+      probe.bestCoverage = c;
+      r.image.data.set(fr.data);
+      r.ctx.putImageData(r.image, 0, 0);
+      r.posterFrame = f;
+      r.poster = true;
+    }
+    const cost = performance.now() - t0;
+    this._adapt(r, cost);
+    if (!r.slow && cost > 22 && r.size > this.slowThumb) {
+      r.slow = true;
+      r.needRebuild = true;
+    }
+    // Preserve the old 9ms total scan cap: slow effects keep the first likely
+    // frame, while cheaper effects can improve the poster across idle turns.
+    probe.spent += cost;
+    if (probe.spent > 9) probe.next = probe.frames.length;
+    if (probe.next >= probe.frames.length) r.posterProbe = null;
+    if (r.needRebuild && !r.sheet && !r.buf) {
+      r.posterProbe = null;
+      this._demote(r);
+    }
     return true;
   }
 
@@ -330,21 +315,9 @@ export class EffectList {
   _beginSheet(r) {
     if (!r.inst && !this._ensure(r)) return false;
     if (r.buf) return true;
-    // 先估一帧的成本：96px 太贵就当场换成 64px 再建。
-    // 否则会先整轮建完才发现该降级，白建一遍还要重建，首屏拖慢一两秒。
-    if (!r.probed) {
-      r.probed = true;
-      const f = r.inst.loop ? 0 : Math.round((r.inst.frames - 1) * 0.45);
-      const t = performance.now();
-      r.inst.renderFrame(f);
-      const cost = performance.now() - t;
-      if (!r.slow && cost > 22 && this.thumb > THUMB_SLOW) {
-        // 丢掉 96px 的实例，按 64px 重建
-        r.inst = null;
-        r.slow = true;
-        if (!this._ensure(r)) return false;
-      }
-    }
+    // Do not spend a throwaway render to estimate frame cost: the first frame
+    // written to the sheet below provides the same signal and avoids two heavy
+    // renders in one idle callback.
     const { w, h, frames } = r.inst;
     // 尽量全量出帧：只有画布太宽时才抽帧。抽帧会让动作一跳一跳。
     const fit = Math.max(2, Math.floor(SHEET_MAX_W / Math.max(1, w)));
@@ -367,15 +340,12 @@ export class EffectList {
     return true;
   }
 
-  /** 把接下来的帧写进大缓冲（一次调用尽量多写几帧）；返回是否还有剩余帧 */
+  /** 把接下来的帧写进大缓冲；返回是否还有剩余帧 */
   _build(r) {
     if (!this._beginSheet(r)) return false;
     if (r.sheetDone >= r.sheetTotal) return false;
     if (!r.inst || !r.buf || !r.steps) return false;
     const t0 = performance.now();
-    // 一次空闲回调里把这张表连续建几帧，别每轮只建一帧：
-    // 28 帧的卡如果按一帧一轮建，要好几秒才动得起来，看起来就是"卡住不动"。
-    // 有 8ms 软上限，单帧特别贵时也至少完成一帧再让路。
     while (r.sheetDone < r.sheetTotal) {
       const i = r.sheetDone;
       const fi = performance.now();
@@ -385,12 +355,15 @@ export class EffectList {
       for (let y = 0; y < h; y++) {
         dst.set(data.subarray(y * rowBytes, y * rowBytes + rowBytes), (y * w * r.sheetTotal + i * w) * 4);
       }
-      // 顺手记下这一帧的内容量：建完表就能知道两端哪几帧其实没有内容
+      // 顺手记下这一帧的内容量：建完表就能知道两端空帧
       if (!r.frameCov) r.frameCov = new Float64Array(r.sheetTotal);
       r.frameCov[i] = coverage(data);
       r.sheetDone++;
-      // 每帧各自的耗时（不能用循环总耗时，否则后面的帧会被误判成重特效）
       this._adapt(r, performance.now() - fi);
+      if (r.needRebuild) {
+        this._demote(r);
+        return true;
+      }
       if (performance.now() - t0 > 8) break;
     }
 
@@ -407,8 +380,6 @@ export class EffectList {
       r.frame = r.lo0;
       r.rebuilding = false;
       this._blit(r);
-      // 这一轮建完才发现帧太贵：按小尺寸重建（丢弃旧表和旧实例，重新来一轮）
-      if (r.needRebuild) this._demote(r);
     }
     return r.sheetDone < r.sheetTotal;
   }
@@ -471,21 +442,28 @@ export class EffectList {
   /** 单帧太贵就降一档分辨率重来 */
   _adapt(r, cost) {
     r.cost = r.cost ? r.cost * 0.7 + cost * 0.3 : cost;
-    if (r.slow || r.cost <= 26 || r.size <= THUMB_SLOW) return;
-    // 建表途中不换尺寸（会把正在写的大缓冲作废）；等这一轮建完再降级，
-    // 由 _build 的收尾处调用 _demote。
+    if (r.slow || r.cost <= 26 || r.size <= this.slowThumb) return;
+    // 当前帧写完后由 _build 降档，避免继续渲染整轮高成本帧。
     r.slow = true;
     r.needRebuild = true;
   }
 
-  /** 按 64px 重新建表：画面小一点但能稳定出帧，也好过掉帧卡顿 */
+  /** 按低分辨率档重新建表：画面小一点但能稳定出帧，也好过掉帧卡顿 */
   _demote(r) {
     if (!r.needRebuild) return;
     r.needRebuild = false;
+    if (!r.sheet) {
+      // No old sheet can keep the thumbnail visible; rerender its poster at
+      // the lower resolution before building animation frames.
+      r.poster = false;
+      r.posterProbe = null;
+    }
     // 保留旧表直到新表建好，避免降级瞬间画布变白
-    r.inst = null;      // 下次 _ensure 会按 THUMB_SLOW 重建实例
+    r.inst = null;      // 下次 _ensure 会按低分辨率档重建实例
     r.buf = null;
     r.steps = null;
+    r.steps0 = null;
+    r.frameCov = null;
     r.sheetDone = 0;
     r.sheetTotal = 0;
     r.playTotal = 0;
@@ -504,9 +482,12 @@ export class EffectList {
     r.sheet = null;
     r.buf = null;
     r.steps = null;
+    r.steps0 = null;
+    r.frameCov = null;
     r.sheetDone = 0;
     r.sheetTotal = 0;
     r.poster = false;
+    r.posterProbe = null;
     r.posterFrame = undefined;
     r.holdAt = undefined;
     r.playRate = 0;
@@ -518,7 +499,6 @@ export class EffectList {
     r.lo0 = 0;
     r.needRebuild = false;
     r.rebuilding = false;
-    r.probed = false;
     r.size = 0;
     r.frame = 0;
     r.cost = 0;
@@ -531,7 +511,6 @@ export class EffectList {
     this._resetInst(r);
     r.slow = false;
     this._pump();
-    if (r.visible) this._poster(r);
   }
 
   /** 更新某张卡片的收藏状态 */
@@ -655,32 +634,31 @@ export class EffectList {
     }
     this.dirty = false;
 
-    const t0 = performance.now();
-    let did = false, cut = false;
-    const over = () => performance.now() - t0 > BUDGET_MS;
-
-    // 1) 屏幕内先出海报，保证任何时刻都看不到白格（先排离视口中线最近的）
+    // 1) 屏幕内先补首张海报，再逐帧改善候选（同级按卡片纵向位置排序）。
     const near = [];
-    for (const r of this.rows) if (r.anim && !r.poster) near.push(r);
-    if (near.length > 1) near.sort((a, b) => a.top - b.top);
+    for (const r of this.rows) if (r.anim && (!r.poster || r.posterProbe)) near.push(r);
+    if (near.length > 1) near.sort((a, b) => Number(a.poster) - Number(b.poster) || a.top - b.top);
     for (const r of near) {
-      if (this._poster(r)) did = true;
-      if (over()) { cut = true; break; }
+      if (this._poster(r)) {
+        // Limit poster probing to one effect frame per idle callback.
+        this._pump();
+        return;
+      }
     }
     // 2) 停滚后补预热区海报，降低下一次滚入视口时的空白等待。
-    if (!cut) {
-      for (const r of this.rows) {
-        if (r.anim || !r.visible || r.poster) continue;
-        if (this._poster(r)) did = true;
-        if (over()) { cut = true; break; }
+    for (const r of this.rows) {
+      if (r.anim || !r.visible || (r.poster && !r.posterProbe)) continue;
+      if (this._poster(r)) {
+        this._pump();
+        return;
       }
     }
 
     // 3) 只给入选的少量卡片补精灵表，屏幕外的卡绝不参与运算；
     //    滚动中整个 pump 都已让路。
-    if (!cut && this.motion && !this.reduceMotion && this.vis.length) {
+    if (this.motion && !this.reduceMotion && this.vis.length) {
       const n = this.vis.length;
-      let start = this.buildCursor % n;
+      const start = this.buildCursor % n;
       for (let k = 0; k < n; k++) {
         const r = this.vis[(start + k) % n];
         // 重建中的卡 inst 是空的（要按新尺寸重建），不能因此跳过
@@ -688,23 +666,18 @@ export class EffectList {
         if (!r.inst && !this._ensure(r)) continue;
         // 已完成就不用再建；正在降级重建的卡要重新建一遍
         if (!r.rebuilding && r.sheetDone >= r.sheetTotal && r.sheet) continue;
-        // 一张卡一次尽量建完（内部有 8ms 软上限），别让 28 帧的卡拖好几秒
-        let built = false;
-        do {
-          const before = r.sheetDone;
-          const more = this._build(r);
-          if (r.sheetDone > before) built = true;
-          if (!more) break;
-          if (performance.now() - t0 > BUDGET_MS) break;
-        } while (true);
-        if (built) did = true;
-        if (over()) { this.buildCursor = (start + k + 1) % n; cut = true; break; }
+        const before = r.sheetDone;
+        const more = this._build(r);
+        if (more || r.sheetDone > before) {
+          // A callback handles one card's small batch, then rotates to the
+          // next card. Demotion also yields before any lower-size render.
+          this.buildCursor = (start + k + 1) % n;
+          this._pump();
+          return;
+        }
       }
-      if (!cut) this.buildCursor = 0;
+      this.buildCursor = 0;
     }
-
-    // 只要这一轮做了事、或因预算被截断，就继续排下一轮
-    if (did || cut) this._pump();
   }
 
   _tick(now) {
