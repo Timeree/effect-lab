@@ -38,7 +38,7 @@ npm run dev      # 构建一次并打开 http://localhost:5173
 | `npm run check` | 回归校验:逐个特效检查定义合法性、可渲染性、确定性、循环无缝、参数鲁棒性 |
 | `npm run check:deep` | 独立测试全部特效参数边界，并检查连续循环端点 |
 | `npm run sheets` | 批量渲染图集到 `/tmp/pvfx-sheets`(可选 `--out --size --frames --scale --cols --bg --params`) |
-| `node tools/browser-stress.mjs` | Chromium 390px 触屏视口 + 4 倍 CPU 节流压力检查(默认滚动 120 秒；需先启动 `node server.mjs 5199`) |
+| `node tools/browser-stress.mjs` | Chromium 390px 触屏视口 + 4 倍 CPU 节流检查(默认滚动 120 秒，并检查分帧导出的响应性/一致性/取消；需先启动 `node server.mjs 5199`) |
 | `npm run build` | 生成 `dist/`(线上双文件包)与单文件 `effect-lab.html` |
 
 ## 项目结构

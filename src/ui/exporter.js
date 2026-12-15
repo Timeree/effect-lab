@@ -34,20 +34,58 @@ function assertSize(w, h) {
   }
 }
 
-/** 导出整张图集（横向帧序列） */
-export async function exportSheet(inst) {
-  const aim = inst.aim.active;
-  inst.aim.active = false; // 导出时忽略鼠标交互
+function abortError() {
+  return new DOMException('导出已取消', 'AbortError');
+}
+
+function checkAbort(signal) {
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : abortError();
+}
+
+const yieldToBrowser = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** 分帧绘制图集；复用核心最近邻缩放，确保透明像素与旧导出逐字节一致。 */
+export async function renderSheetCanvas(inst, { signal, onProgress } = {}) {
+  const k = Math.max(1, Math.round(inst.adv.scale));
+  const fw = inst.w * k, fh = inst.h * k, total = inst.total;
+  assertSize(fw * total, fh);
+  const canvas = document.createElement('canvas');
+  canvas.width = fw * total;
+  canvas.height = fh;
+  const ctx = canvas.getContext('2d', { alpha: true });
+  const aim = inst.aim?.active;
   try {
-    assertSize(inst.w * inst.adv.scale * inst.total, inst.h * inst.adv.scale);
-    const sheet = inst.renderSheet(inst.adv.scale);
-    const blob = await canvasToBlob(toCanvas(sheet));
+    for (let i = 0; i < total; i++) {
+      checkAbort(signal);
+      if (inst.aim) inst.aim.active = false;
+      const frame = inst.renderFrameScaled(i, k);
+      ctx.putImageData(new ImageData(frame.data, fw, fh), i * fw, 0);
+      onProgress?.(i + 1, total);
+      if (i + 1 < total) await yieldToBrowser();
+    }
+    checkAbort(signal);
+    return canvas;
+  } catch (error) {
+    canvas.width = canvas.height = 0;
+    throw error;
+  } finally {
+    if (inst.aim) inst.aim.active = aim;
+  }
+}
+
+/** 导出整张图集（横向帧序列） */
+export async function exportSheet(inst, options = {}) {
+  let canvas;
+  try {
+    canvas = await renderSheetCanvas(inst, options);
+    const blob = await canvasToBlob(canvas);
+    checkAbort(options.signal);
     if (!blob) throw new Error('浏览器无法生成该尺寸的 PNG');
     const name = baseName(inst) + '.png';
     download(blob, name);
-    return { name, w: sheet.w, h: sheet.h, bytes: blob.size };
+    return { name, w: canvas.width, h: canvas.height, bytes: blob.size };
   } finally {
-    inst.aim.active = aim;
+    if (canvas) canvas.width = canvas.height = 0;
   }
 }
 

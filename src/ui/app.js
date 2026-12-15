@@ -1,6 +1,6 @@
 // 像素特效实验室 · 网页入口
 // 界面层：列表浏览、大屏预览、调参、收藏、导出；算法全部在 src/effects/**。
-import { CATEGORIES, CATEGORY_MAP, listEffects, ADVANCED_SCHEMA } from '../core/index.js';
+import { CATEGORIES, CATEGORY_MAP, listEffects, ADVANCED_SCHEMA, createEffect } from '../core/index.js';
 import '../effects/index.js';
 import { $, $$, h, toast } from './dom.js';
 import { buildControls } from './controls.js';
@@ -195,6 +195,16 @@ function toggleFav(id) {
 }
 
 // ---------- 弹窗 ----------
+let sheetExportController = null;
+const exportSheetButton = $('#btn-export');
+function cancelSheetExport() {
+  if (!sheetExportController) return;
+  sheetExportController.abort();
+  sheetExportController = null;
+  exportSheetButton.querySelector('span').textContent = '导出图集';
+  toast('正在取消图集导出…', 1800);
+}
+
 function open(id) {
   const def = byId.get(id);
   if (!def) return;
@@ -223,6 +233,7 @@ function setHash(hash) {
 
 function close() {
   if (el.modal.classList.contains('hidden')) return;
+  cancelSheetExport();
   el.modal.classList.add('hidden');
   document.body.classList.remove('modal-open');
   $('.shell').inert = false;
@@ -420,8 +431,30 @@ function sheetLabel(r) {
 
 async function doExportSheet() {
   if (!player.inst) return;
-  try { toast(sheetLabel(await exportSheet(player.inst))); }
-  catch (e) { console.error(e); toast('导出失败：' + e.message); }
+  if (sheetExportController) { cancelSheetExport(); return; }
+  // Freeze the current parameter and aim state. The chunked exporter yields
+  // between frames, so it must not share the live instance with UI playback.
+  const source = player.inst;
+  const inst = createEffect(source.def, { ...source.p, ...source.adv }, { fit: false });
+  inst.aim.active = false;
+  const controller = new AbortController();
+  sheetExportController = controller;
+  const label = exportSheetButton.querySelector('span');
+  label.textContent = `取消导出 · 0/${inst.total}`;
+  try {
+    toast(sheetLabel(await exportSheet(inst, {
+      signal: controller.signal,
+      onProgress: (done, total) => { label.textContent = `取消导出 · ${done}/${total}`; },
+    })));
+  } catch (e) {
+    if (e.name === 'AbortError') toast('图集导出已取消');
+    else { console.error(e); toast('导出失败：' + e.message); }
+  } finally {
+    if (sheetExportController === controller) {
+      sheetExportController = null;
+      label.textContent = '导出图集';
+    }
+  }
 }
 
 async function doExportFrame() {

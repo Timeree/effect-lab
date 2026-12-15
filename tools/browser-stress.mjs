@@ -136,6 +136,33 @@ try {
   assert.equal(samples.at(-1).missingVisiblePosters, 0, '停滚后可见卡片须补齐海报');
   const image = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(output, 'mobile-library.png'), Buffer.from(image.data, 'base64'));
+  const livePlayback = await evaluate(`(async () => {
+    const reps = [
+      ['light','light.prism'],['flash','flash.crosscut'],['muzzle','muzzle.ion'],
+      ['explosion','explosion.petals'],['shockwave','shockwave.echo'],['shield','shield.iris'],
+      ['magic','magic.lotusbloom'],['projectile','projectile.comet'],['misc','misc.aurora'],['experimental','exp.116'],
+    ];
+    const result=[];
+    for (const [category,id] of reps) {
+      __fxList.onOpen(id);
+      await new Promise(r=>setTimeout(r,500));
+      const frame=Number(document.querySelector('#scrub').value);
+      result.push({category,id,frame,advanced:frame!==0});
+    }
+    return result;
+  })()`);
+  await evaluate(`__fxList.onOpen('light.prism')`);
+  await delay(250);
+  await evaluate(`document.querySelector('#btn-export').click()`);
+  await delay(80);
+  const uiCancelRequested = await evaluate(`document.querySelector('#btn-export span').textContent.startsWith('取消导出')`);
+  await evaluate(`document.querySelector('#btn-export').click()`);
+  await evaluate(`document.querySelector('#btn-export').click()`);
+  await delay(60);
+  const restartedLabel = await evaluate(`document.querySelector('#btn-export span').textContent.startsWith('取消导出')`);
+  await evaluate(`document.querySelector('#btn-export').click()`);
+  await delay(120);
+  const uiCancel = await evaluate(`({ requested:${uiCancelRequested}, restarted:${restartedLabel}, label:document.querySelector('#btn-export span').textContent, toast:document.querySelector('#toast').textContent })`);
   await evaluate(`__fxList.onOpen('exp.116')`);
   await delay(15000);
   await takeSample('play-nebula-15s');
@@ -145,16 +172,36 @@ try {
   const exported = await evaluate(`(async () => {
     const { createEffect } = await import('/src/core/index.js');
     const { default: def } = await import('/src/effects/light/prism.js');
-    const { exportSheet } = await import('/src/ui/exporter.js');
+    const { exportSheet, renderSheetCanvas } = await import('/src/ui/exporter.js');
+    const small = createEffect(def, { size:64, frames:8, scale:2 }, { fit:false });
+    const expected = small.renderSheet();
+    const expectedCanvas = document.createElement('canvas');
+    expectedCanvas.width=expected.w; expectedCanvas.height=expected.h;
+    expectedCanvas.getContext('2d').putImageData(new ImageData(expected.data,expected.w,expected.h),0,0);
+    const expectedPixels = expectedCanvas.getContext('2d').getImageData(0,0,expected.w,expected.h).data;
+    const canvas = await renderSheetCanvas(small);
+    const actual = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    let pixelDiff = 0;
+    for (let i=0;i<actual.length;i++) if (actual[i]!==expectedPixels[i]) pixelDiff++;
+    expectedCanvas.width=expectedCanvas.height=0;
+    canvas.width = canvas.height = 0;
+    const cancelled = createEffect(def, { size:64, frames:8, scale:1 }, { fit:false });
+    const controller = new AbortController(); let cancelledFrames = 0, cancelName = '';
+    try { await renderSheetCanvas(cancelled, { signal:controller.signal, onProgress(n) { cancelledFrames=n; if(n===2) controller.abort(); } }); }
+    catch(e) { cancelName=e.name; }
+    const atCancel = cancelledFrames; await new Promise(r=>setTimeout(r,100));
     const inst = createEffect(def, { size:256, frames:30, scale:2 }, { fit:false });
+    let ticks=0, maxTickGap=0, lastTick=performance.now();
+    const timer=setInterval(()=>{const now=performance.now();maxTickGap=Math.max(maxTickGap,now-lastTick);lastTick=now;ticks++},20);
     const start = performance.now();
     const result = await exportSheet(inst);
     const ms = performance.now() - start;
+    clearInterval(timer);
     const large = createEffect(def, { size:256, frames:30, scale:8, repeat:8 }, { fit:false });
     let rendered = false, rejected = false;
     large.renderSheet = () => { rendered = true; throw Error('不应分配超限图集'); };
     try { await exportSheet(large); } catch (e) { rejected = e.message.includes('图集过大'); }
-    return { ...result, ms: +ms.toFixed(1), rejectedBeforeRender: rejected && !rendered };
+    return { ...result, ms: +ms.toFixed(1), heartbeatTicks:ticks, maxTickGap:+maxTickGap.toFixed(1), pixelDiff, cancelName, cancelledFrames, progressAfterCancel:cancelledFrames-atCancel, rejectedBeforeRender: rejected && !rendered };
   })()`);
   await delay(1500);
   const files = fs.readdirSync(output).filter((name) => name.endsWith('.png') && !name.startsWith('mobile-'));
@@ -164,7 +211,7 @@ try {
   });
   await send('HeapProfiler.collectGarbage');
   await takeSample('after-export-gc');
-  const report = { emulation: { width:390, height:844, cpuSlowdown:4, duration }, samples, exported, pngs, errors, output };
+  const report = { emulation: { width:390, height:844, cpuSlowdown:4, duration }, samples, livePlayback, uiCancel, exported, pngs, errors, output };
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ output, exported, pngs, errors }, null, 2));
   assert.equal(errors.length, 0, '浏览器不得出现未捕获异常');
@@ -173,6 +220,15 @@ try {
   assert.ok(samples.at(-1).maxPicked <= 12);
   assert.ok(samples.at(-1).instances <= 40, '滚动结束后远离视口的特效实例应释放');
   assert.ok(exported.rejectedBeforeRender);
+  assert.equal(exported.pixelDiff, 0, '异步图集须与同步图集逐像素一致');
+  assert.equal(exported.cancelName, 'AbortError');
+  assert.equal(exported.progressAfterCancel, 0, '取消后不得遗留帧任务');
+  assert.ok(exported.heartbeatTicks >= 10, '导出期间 UI 心跳定时器应持续运行');
+  assert.ok(exported.maxTickGap < 500, '导出期间主线程应定期响应事件循环');
+  assert.equal(uiCancel.requested, true, '图集导出按钮显示取消与进度');
+  assert.equal(uiCancel.label, '导出图集', 'UI 取消后恢复按钮标签');
+  assert.equal(uiCancel.restarted, true, '取消后可以立即重新开始导出');
+  assert.ok(livePlayback.filter((item) => item.advanced).length >= 9, '各分类代表特效应能推进实时播放');
   assert.ok(pngs.some((png) => png.width === 15360 && png.height === 512 && png.signature === '89504e470d0a1a0a'));
 } finally {
   ws?.close();
