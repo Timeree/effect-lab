@@ -10,7 +10,7 @@ export default defineEffect({
     { key: 'core', label: '亮芯色', type: 'color' },
     { key: 'sides', label: '多边形边数', type: 'int', min: 3, max: 8, step: 1 },
     { key: 'layers', label: '波纹层数', type: 'int', min: 1, max: 5, step: 1 },
-    { key: 'radius', label: '扩散半径', type: 'range', min: 0.4, max: 1, step: 0.05 },
+    { key: 'radius', label: '扩散半径', type: 'range', min: 0.4, max: 1, step: 0.01 },
   ],
   post: { levels: 9, dither: 0.5, bloom: 0.22 },
   init(c) { c.phase = c.fork('diamond').range(-0.2, 0.2); },

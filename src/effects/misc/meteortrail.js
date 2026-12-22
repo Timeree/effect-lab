@@ -1,4 +1,4 @@
-import { defineEffect, TAU, clamp } from '../../core/index.js';
+import { defineEffect, clamp } from '../../core/index.js';
 
 export default defineEffect({
   id: 'misc.meteortrail', name: '流星雨', category: 'misc',
@@ -10,8 +10,8 @@ export default defineEffect({
     { key: 'color', label: '尾迹色', type: 'color' },
     { key: 'core', label: '星核色', type: 'color' },
     { key: 'meteors', label: '流星数量', type: 'int', min: 2, max: 8, step: 1 },
-    { key: 'angle', label: '下落方向', type: 'range', min: -1.4, max: 1.4, step: 0.05 },
-    { key: 'length', label: '尾迹长度', type: 'range', min: 0.2, max: 0.8, step: 0.05 },
+    { key: 'angle', label: '下落方向', type: 'range', min: -1.4, max: 1.4, step: 0.01 },
+    { key: 'length', label: '尾迹长度', type: 'range', min: 0.2, max: 0.8, step: 0.01 },
   ],
   post: { levels: 9, dither: 0.5, bloom: 0.18 },
   init(c) {
@@ -31,10 +31,10 @@ export default defineEffect({
       const lane = (n <= 1 ? 0 : -0.5 + (i / (n - 1)) * 1.0) + q.laneJitter;
       const u = (t + i / n + q.phaseJitter + 1) % 1;
       const x = -vx * 0.5 + nx * lane + vx * u, y = -vy * 0.5 + ny * lane + vy * u;
-      const tx = x - dx * p.length * q.size, ty = y - dy * p.length * q.size;
+      const tx = x - ux * p.length * q.size, ty = y - uy * p.length * q.size;
       const alpha = Math.sin(Math.PI * u);
-      s.line(tx, ty, x, y, 0.026 * q.size, col, 0.78 * alpha, true, 0.9);
-      s.line(x - dx * 0.08, y - dy * 0.08, x, y, 0.012, core, 0.92 * alpha, true, 0.7);
+      s.line(x, y, tx, ty, 0.026 * q.size, col, 0.78 * alpha, true, 0.9);
+      s.line(x, y, x - ux * 0.08, y - uy * 0.08, 0.012, core, 0.92 * alpha, true, 0.7);
       s.glow(x, y, 0.045 * q.size, core, 0.8 * alpha, 2);
     }
   },

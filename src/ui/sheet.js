@@ -1,8 +1,9 @@
 // 图集预览：把逐帧横向排开的图集画出来，点击某一帧可跳转。
-// 逐帧增量渲染（空闲时间画一帧），重特效也不会卡住界面。
-import { createEffect } from '../core/index.js';
+// 空闲时分批渲染，每帧只计算一次，直接写到各轮对应的位置。
+import { ADVANCED_SCHEMA, clamp, createEffect } from '../core/index.js';
 
 const PREVIEW_SIZE = 40; // 图集预览的渲染尺寸（导出不受影响）
+const SIZE_SCHEMA = ADVANCED_SCHEMA.find(f => f.key === 'size');
 
 export class SheetView {
   constructor(scroll, inner, canvas, cursor, onSeek, onInfo) {
@@ -47,15 +48,15 @@ export class SheetView {
     new ResizeObserver(() => this._layout()).observe(scroll);
   }
 
-  set(def, params) {
+  set(def, params, fit = 1) {
     this._invalidate();
+    // 同一特效调参时，播放器可能已在 set 前同步了暂停帧。
+    if (this.def !== def) this.frame = 0;
     this.def = def;
     this.params = { ...params };
-    // The old atlas belongs to the previous definition/parameters. Keep it
-    // visible only as inert pixels until the replacement can be rendered.
+    this.fit = fit;
     this.inst = null;
     this.done = 0;
-    this.frame = 0;
     this.canvas.setAttribute('aria-disabled', 'true');
     this.canvas.setAttribute('tabindex', '-1');
     this.canvas.setAttribute('aria-valuemin', '1');
@@ -83,8 +84,9 @@ export class SheetView {
     this.timer = 0;
     const token = this.token;
     const run = () => {
+      if (token !== this.token) return;
       this.idleId = 0;
-      if (token === this.token) this.render();
+      this.render();
     };
     if (window.requestIdleCallback) {
       this.idleUsesIdle = true;
@@ -99,9 +101,14 @@ export class SheetView {
     if (!this.def) return;
     this._cancelIdle();
     this._cancelPaint();
-    // 图集预览只是缩略演示：限制尺寸并跳过自动取景探针
-    const inst = createEffect(this.def, { ...this.params, size: Math.min(this.params.size, PREVIEW_SIZE) }, { fit: false });
+    const rawSize = Number(this.params.size);
+    const size = Number.isFinite(rawSize) ? clamp(rawSize, SIZE_SCHEMA.min, SIZE_SCHEMA.max) : 64;
+    // 复用详情取景，避免重跑探针；直接设置画布缩放，避免被参数下限 0.25 截断。
+    const inst = createEffect(this.def, { ...this.params, size: Math.min(size, PREVIEW_SIZE) }, { fit: false });
+    inst.fit = this.fit;
+    if (inst.fit > 1) inst.surface.setZoom(inst.adv.zoom / inst.fit);
     this.inst = inst;
+    this.frame = Math.min(this.frame, inst.frames - 1);
     this.token++;
     this.done = 0;
     this.canvas.setAttribute('tabindex', '-1');
@@ -118,11 +125,9 @@ export class SheetView {
     if (!this.frameImage || this.frameImage.width !== w || this.frameImage.height !== h) {
       this.frameImage = new ImageData(w, h);
     }
-    const m = Math.max(this.def.aspect[0], this.def.aspect[1]);
-    const sc = this.params.scale || 1;
-    const ew = Math.max(4, Math.round((this.params.size * this.def.aspect[0]) / m)) * sc;
-    const eh = Math.max(4, Math.round((this.params.size * this.def.aspect[1]) / m)) * sc;
-    this.info = `${w}×${h} px × ${total} 帧 → ${ew}×${eh} px`;
+    const [aw, ah] = this.def.aspect;
+    const exportSide = side => Math.max(4, Math.round(size * side / Math.max(aw, ah))) * inst.adv.scale;
+    this.info = `PNG ${exportSide(aw) * total}×${exportSide(ah)} px · ${total} 帧`;
     if (this.onInfo) this.onInfo(this.info);
     this._layout();
 
@@ -131,14 +136,17 @@ export class SheetView {
 
   _paint(token) {
     if (token !== this.token || !this.inst) return;
-    const inst = this.inst, { w, h, total } = inst;
+    this.paintTimer = 0;
+    const inst = this.inst, { w, frames, repeat, total } = inst;
     const start = performance.now();
     // 一个空闲时段尽量多画几帧，但单次不超过 10ms，重特效会自动让出主线程
     while (this.done < total && performance.now() - start < 10) {
-      const fr = inst.renderFrame(this.done);
-      this.frameImage.data.set(fr.data);
-      this.ctx.putImageData(this.frameImage, this.done * w, 0);
-      this.done++;
+      const frame = this.done / repeat; // done 统计已写入的格数
+      this.frameImage.data.set(inst.renderFrame(frame).data);
+      for (let i = frame; i < total; i += frames) {
+        this.ctx.putImageData(this.frameImage, i * w, 0);
+        this.done++;
+      }
     }
     if (this.done >= total) {
       this.canvas.setAttribute('tabindex', '0');
@@ -146,16 +154,11 @@ export class SheetView {
       this.setCursor(this.frame);
       return;
     }
-    if (this.done < total) {
-      const next = () => {
-        this.paintTimer = 0;
-        this._paint(token);
-      };
-      this.paintUsesIdle = !!window.requestIdleCallback;
-      this.paintTimer = this.paintUsesIdle
-        ? window.requestIdleCallback(next, { timeout: 500 })
-        : setTimeout(next, 24);
-    }
+    const next = () => this._paint(token);
+    this.paintUsesIdle = !!window.requestIdleCallback;
+    this.paintTimer = this.paintUsesIdle
+      ? window.requestIdleCallback(next, { timeout: 500 })
+      : setTimeout(next, 24);
   }
 
   clear() {

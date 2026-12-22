@@ -25,14 +25,18 @@ export class Player {
     this.prefetchToken = 0;
     this.running = false;
     this.raf = 0;
+    this.tapAim = null;
 
+    const clearAim = () => this._clearAim(this.inst?.aim);
     wrap.addEventListener('pointermove', (e) => this._pointer(e));
-    wrap.addEventListener('pointerleave', () => {
-      if (this.inst) { this.inst.aim.active = false; this.dirty = true; }
-    });
-    wrap.addEventListener('pointerdown', (e) => {
-      this._pointer(e);
-      if (this.inst && !this.inst.loop) this.restart(); // 单次特效：点击重播
+    wrap.addEventListener('pointerdown', (e) => this._pointer(e));
+    wrap.addEventListener('pointerleave', clearAim);
+    wrap.addEventListener('pointercancel', clearAim);
+    wrap.addEventListener('click', (e) => {
+      if (e.button !== 0 || !this.inst || this.inst.loop) return;
+      this.restart();
+      // 触屏通常先 pointerleave 再 click，确认轻点后按落点重新瞄准。
+      if (e.pointerType === 'touch') this._pointer(e, true);
     });
     new ResizeObserver(() => this.fit()).observe(wrap);
     document.addEventListener('visibilitychange', () => {
@@ -54,30 +58,34 @@ export class Player {
     this.running = false;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
+    this._clearAim(this.tapAim);
     this._resetCache();
   }
 
   setEffect(def, params) {
     this.inst = createEffect(def, params);
-    this.frame = 0;
-    this.acc = 0;
-    this.hold = 0;
-    this.playing = true;
+    this.restart();
     this._resetCache();
     this._resize();
-    this.dirty = true;
   }
 
   configure(params) {
-    if (!this.inst) return;
-    this.inst.configure(params);
-    this.frame = Math.min(this.frame, this.inst.frames - 1);
+    const inst = this.inst;
+    if (!inst) return;
+    const before = { ...inst.p, ...inst.adv };
+    inst.configure(params);
+    // 面板传整份参数，按校验后的变化判断。仅跳过导出项，speed 也会改变渲染上下文的 time。
+    const after = { ...inst.p, ...inst.adv };
+    const changed = Object.keys(after).filter((key) => before[key] !== after[key]);
+    if (changed.length && changed.every((key) => key === 'repeat' || key === 'scale')) return;
+    this._clearAim(this.tapAim);
+    this.frame = Math.min(this.frame, inst.frames - 1);
     this._resetCache();
     this._resize();
     this.dirty = true;
   }
 
-  /** 参数变了，已缓存的帧全部作废 */
+  /** 作废全部缓存帧和待处理的预取任务 */
   _resetCache() {
     this.cache.length = 0;
     this.gen++;
@@ -94,11 +102,17 @@ export class Player {
     this.prefetchUsesIdle = false;
   }
 
-  restart() { this.frame = 0; this.acc = 0; this.hold = 0; this.playing = true; this.dirty = true; }
-  seek(f) { this.frame = clamp(f | 0, 0, this.inst.frames - 1); this.acc = 0; this.hold = 0; this.dirty = true; }
+  restart() { this.frame = 0; this.playing = true; this._resetClock(); }
+  seek(f) { this.frame = clamp(f | 0, 0, this.inst.frames - 1); this._resetClock(); }
   toggle() {
     if (!this.playing && this.frame >= this.inst.frames - 1) this.frame = 0;
     this.playing = !this.playing;
+    this._resetClock();
+  }
+
+  _resetClock() {
+    this._clearAim(this.tapAim);
+    this.last = 0;
     this.acc = 0;
     this.hold = 0;
     this.dirty = true;
@@ -126,10 +140,17 @@ export class Player {
     this.canvas.style.height = Math.round(h * k) + 'px';
   }
 
-  /** 鼠标位置 → 特效的单位坐标（供交互类特效使用） */
-  _pointer(e) {
+  _clearAim(aim) {
+    this.tapAim = null;
+    if (!aim?.active) return;
+    aim.active = false;
+    this.dirty = true;
+  }
+
+  /** 指针位置 → 特效的单位坐标。仅轻点重播的瞄准随本轮结束，移动指针可随时接管。 */
+  _pointer(e, tap = false) {
     const inst = this.inst;
-    if (!inst || !inst.def.interactive) return; // 只有声明了交互的特效才响应鼠标
+    if (!inst || !inst.def.interactive) return;
     const r = this.canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const px = ((e.clientX - r.left) / r.width) * inst.w;
@@ -139,6 +160,7 @@ export class Player {
     aim.y = (py - inst.h / 2) / u;
     aim.angle = Math.atan2(aim.y, aim.x);
     aim.active = true;
+    this.tapAim = tap ? aim : null;
     this.dirty = true;
   }
 
@@ -149,12 +171,13 @@ export class Player {
     const inst = this.inst;
     if (inst && this.playing) {
       if (this.hold > 0) {
-        // 每轮播完先停在末帧 HOLD 秒，再从头重复
+        // 静置期间也可关闭循环，此时立即停在末帧并通知播放控件。
         this.hold -= dt;
-        if (this.hold <= 0) {
+        if (!this.loopPlayback || this.hold <= 0) {
           this.hold = 0;
           this.acc = 0;
-          this.frame = 0;
+          this.playing = this.loopPlayback;
+          this.frame = this.playing ? 0 : inst.frames - 1;
           this.dirty = true;
         }
       } else {
@@ -164,6 +187,7 @@ export class Player {
           this.acc -= n;
           let f = this.frame + n;
           if (f >= inst.frames) {
+            this._clearAim(this.tapAim);
             if (!this.loopPlayback) {
               f = inst.frames - 1;
               this.acc = 0;

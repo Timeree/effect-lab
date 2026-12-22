@@ -88,35 +88,51 @@ function requireBlob(blob) {
   return blob;
 }
 
+// 只在同步取帧期间关闭交互，进度回调和异步等待期间指针仍可变化。
+function renderExportFrame(inst, frame, scale, target) {
+  const aim = inst.aim;
+  const active = aim?.active;
+  try {
+    if (aim) aim.active = false;
+    return inst.renderFrameScaled(frame, scale, target);
+  } finally {
+    if (aim) aim.active = active;
+  }
+}
+
 /** 分帧绘制图集；复用核心最近邻缩放，确保透明像素与旧导出逐字节一致。 */
 export async function renderSheetCanvas(inst, { signal, onProgress } = {}) {
   const k = Math.max(1, Math.round(inst.adv.scale));
   const fw = inst.w * k, fh = inst.h * k, total = inst.total;
+  const frames = Math.min(inst.frames ?? total, total);
   checkAbort(signal);
   assertSize(fw * total, fh);
   let canvas;
-  const aim = inst.aim?.active;
   try {
     canvas = document.createElement('canvas');
     canvas.width = fw * total;
     canvas.height = fh;
     const ctx = canvas.getContext('2d', { alpha: true });
-    for (let i = 0; i < total; i++) {
+    let done = 0;
+    let pixels;
+    for (let i = 0; i < frames; i++) {
       checkAbort(signal);
-      if (inst.aim) inst.aim.active = false;
-      const frame = inst.renderFrameScaled(i, k);
-      ctx.putImageData(new ImageData(frame.data, fw, fh), i * fw, 0);
-      onProgress?.(i + 1, total);
-      checkAbort(signal);
-      if (i + 1 < total) await yieldToBrowser();
+      pixels = renderExportFrame(inst, i, k, pixels).data;
+      const image = new ImageData(pixels, fw, fh);
+      // 同一帧写完各周期的对应位置再取下一帧，进度按实际写入次数递增。
+      for (let slot = i; slot < total; slot += frames) {
+        checkAbort(signal);
+        ctx.putImageData(image, slot * fw, 0);
+        done++;
+        onProgress?.(done, total);
+        checkAbort(signal);
+        if (done < total) await yieldToBrowser();
+      }
     }
-    checkAbort(signal);
     return canvas;
   } catch (error) {
     if (canvas) canvas.width = canvas.height = 0;
     throw error;
-  } finally {
-    if (inst.aim) inst.aim.active = aim;
   }
 }
 
@@ -137,25 +153,24 @@ export async function exportSheet(inst, options = {}) {
 }
 
 /** 只导出某一帧 */
-export async function exportFrame(inst, frame) {
-  const aim = inst.aim.active;
-  inst.aim.active = false;
+export async function exportFrame(inst, frame, { signal } = {}) {
+  checkAbort(signal);
   let canvas;
   try {
     const k = Math.max(1, Math.round(inst.adv.scale));
     const w = inst.w * k, h = inst.h * k;
     assertSize(w, h);
     const name = `${baseName(inst)}_f${String(frame).padStart(2, '0')}.png`;
-    const fr = inst.renderFrameScaled(frame, k);
+    const fr = renderExportFrame(inst, frame, k);
     assertSize(fr.w, fr.h);
     canvas = toCanvas(fr);
     const blob = await canvasToBlob(canvas);
+    checkAbort(signal);
     requireBlob(blob);
     download(blob, name);
     return { name, w: fr.w, h: fr.h, bytes: blob.size };
   } finally {
     if (canvas) canvas.width = canvas.height = 0;
-    inst.aim.active = aim;
   }
 }
 

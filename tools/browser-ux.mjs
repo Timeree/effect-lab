@@ -217,6 +217,22 @@ async function focus(selector) {
   assert.equal(ok, true, `目标不存在或不可聚焦：${selector}`);
 }
 
+// scrub 的 input 只标记待绘制；等播放器在 rAF 中画完再读播放状态和像素。
+const previewAfterPaint = `(async () => {
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return {frame:document.querySelector('#scrub').valueAsNumber,
+    paused:document.querySelector('#btn-play').getAttribute('aria-label')==='播放'};
+})()`;
+
+async function pausePreviewAt(frame) {
+  await evaluate(`(() => {
+    const scrub=document.querySelector('#scrub');
+    scrub.valueAsNumber=${frame};
+    scrub.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  return waitFor(`${previewAfterPaint}.then(s=>s.paused&&s.frame===${frame}&&s)`, `预览暂停在帧索引 ${frame}`);
+}
+
 async function capture(name) {
   const screenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
   fs.writeFileSync(path.join(output, name), Buffer.from(screenshot.data, 'base64'));
@@ -375,12 +391,17 @@ try {
     type,
     touchPoints: type === 'touchEnd' ? [] : [{ id: 2, x: canvasTouchStart.x, y, radiusX: 3, radiusY: 3, force: 1 }],
   });
+  const beforeDrag = await pausePreviewAt(Math.min(3, restEffect.frames - 1));
   await dialogTouch('touchStart', canvasTouchStart.y);
   for (const delta of [30, 65, 100, 135, 170]) await dialogTouch('touchMove', canvasTouchStart.y - delta);
   await dialogTouch('touchEnd', canvasTouchStart.y - 170);
   await waitFor(`document.querySelector('#modal .sheet-body').scrollTop > 25`, '弹窗 canvas 上的纵向触摸应滚动 sheet-body', 5000);
   const dialogTouchScroll = await evaluate(`({scrollTop:document.querySelector('#modal .sheet-body').scrollTop, modalOpen:!document.querySelector('#modal').classList.contains('hidden')})`);
   assert.equal(dialogTouchScroll.modalOpen, true, '弹窗 canvas 的纵向滑动不应关闭预览');
+  dialogTouchScroll.before = beforeDrag;
+  dialogTouchScroll.after = await evaluate(previewAfterPaint);
+  expect(dialogTouchScroll.after.paused && dialogTouchScroll.after.frame === beforeDrag.frame,
+    '单次特效 canvas 纵向触滚后应保持暂停且帧位置不变', dialogTouchScroll);
   await capture('mobile-modal-canvas-touch-scroll.png');
   const tabbableInfo = await evaluate(`(() => {
     const modal=document.querySelector('#modal');
@@ -558,6 +579,74 @@ try {
     restEffect: restEffect.id, transparentOriginalLastFrame: testsTransparentLastFrame,
     naturalRest, naturalPixels, manuallyFrozen, manualPixels, beforeRestart, restarted, afterRestart, reducedFrozen, reducedNaturalPixels, afterReducedRestore,
   });
+
+  stage = 'shield.hex 自动取景预览与导出 PNG 逐字节一致';
+  await focus('#list .card[data-id="shield.hex"]');
+  await press('Enter');
+  try {
+    await waitFor(`document.querySelector('#fx-eyebrow .mono')?.textContent==='shield.hex'`, '打开六边形护盾预览');
+    await evaluate(`(() => {
+      const repeat=document.querySelector('#adv-params input[type="range"][aria-label="重复"]');
+      repeat.valueAsNumber=2;
+      repeat.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    const { frame } = await pausePreviewAt(3);
+    const png = await evaluate(`(async () => {
+      const preview=document.querySelector('#preview'), {width:w,height:h}=preview;
+      const frame=${frame}, cycleFrames=Number(document.querySelector('#scrub').max)+1;
+      const pixels=preview.getContext('2d').getImageData(0,0,w,h).data;
+      const alpha=data=>data.reduce((sum,v,i)=>i%4===3?sum+v:sum,0);
+
+      // 仅截获下载动作，读取按钮实际生成的 blob；click 通常继承自 HTMLElement。
+      async function readPNG(selector,indices) {
+        const proto=HTMLAnchorElement.prototype, original=Object.getOwnPropertyDescriptor(proto,'click');
+        let timer, download;
+        try {
+          download=await new Promise((resolve,reject)=>{
+            timer=setTimeout(()=>reject(new Error(selector+' 未生成 PNG')),${Math.min(15000, timeout / 2)});
+            proto.click=function(){
+              const name=this.download;
+              if(this.protocol!=='blob:'||!name.endsWith('.png')) return reject(new Error(selector+' 意外下载：'+name));
+              fetch(this.href).then(r=>r.blob()).then(blob=>resolve({name,blob}),reject);
+            };
+            document.querySelector(selector).click();
+          });
+        } finally {
+          clearTimeout(timer);
+          if(original) Object.defineProperty(proto,'click',original);
+          else delete proto.click;
+        }
+        const {name,blob}=download;
+        if(blob.type!=='image/png'||!blob.size) throw new Error(name+' 无效 PNG：'+blob.type+' / '+blob.size);
+        const bitmap=await createImageBitmap(blob), {width,height}=bitmap;
+        const canvas=document.createElement('canvas');
+        canvas.width=width; canvas.height=height;
+        const ctx=canvas.getContext('2d');
+        ctx.drawImage(bitmap,0,0);
+        bitmap.close();
+        const samples=indices.map(index=>{
+          const data=ctx.getImageData(index*w,0,w,h).data;
+          let diff=0;
+          for(let i=0;i<pixels.length;i++) if(data[i]!==pixels[i]) diff++;
+          return {index,alpha:alpha(data),diff};
+        });
+        return {name,bytes:blob.size,width,height,samples};
+      }
+
+      const sheet=await readPNG('#btn-export',[frame,frame+cycleFrames]);
+      const single=await readPNG('#btn-export-frame',[0]);
+      return {frame,cycleFrames,preview:{width:w,height:h,alpha:alpha(pixels)},sheet,single};
+    })()`);
+    const { preview, sheet, single, cycleFrames } = png;
+    const valid = preview.width === 64 && preview.height === 64 && preview.alpha > 0
+      && sheet.width === preview.width * cycleFrames * 2 && sheet.height === preview.height
+      && single.width === preview.width && single.height === preview.height
+      && [...sheet.samples, ...single.samples].every(sample => sample.alpha > 0 && sample.diff === 0);
+    if (expect(valid, stage, png)) check(stage, png);
+  } finally {
+    await press('Escape');
+    await waitFor(`document.querySelector('#modal').classList.contains('hidden')`, '导出检查后关闭预览');
+  }
 
   stage = '最终页面错误和诊断报告';
   const finalLayout = await layoutSnapshot();

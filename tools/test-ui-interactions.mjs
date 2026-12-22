@@ -19,42 +19,40 @@ const browserStderrLimit = 16 * 1024;
 let browserStderr = '';
 let browserSpawnError, browserExit;
 const exporterStub = `
-  let downloads = 0;
-  let pending = 0;
-  const aborted = () => new DOMException('cancelled', 'AbortError');
-  function yieldFor(signal) {
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) { reject(aborted()); return; }
-      pending++;
-      const timer = setTimeout(() => {
-        pending--;
-        signal?.removeEventListener('abort', onAbort);
+  // Like canvas.toBlob, encoding can finish after cancellation. Release it explicitly.
+  const jobs = [];
+  const test = window.__exportTest = {
+    downloads:0,
+    get pending() { return jobs.length; },
+    finish(n = jobs.length) {
+      return jobs.splice(0, n).map(({ signal, resolve }) => {
         resolve();
-      }, 80);
-      const onAbort = () => {
-        clearTimeout(timer);
-        pending--;
-        reject(aborted());
-      };
-      signal?.addEventListener('abort', onAbort, { once:true });
-    });
+        return signal?.aborted;
+      });
+    },
+  };
+  async function encode(signal) {
+    await new Promise(resolve => jobs.push({ signal, resolve }));
+    if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
+    test.downloads++;
   }
   export async function exportSheet(inst, { signal, onProgress } = {}) {
+    test.sheet = inst;
     onProgress?.(1, inst.total);
-    await yieldFor(signal);
-    downloads++;
+    await encode(signal);
     return { name:'test.png', w:inst.w, h:inst.h, bytes:1 };
   }
   export async function exportBatch(items, onProgress, { signal } = {}) {
     for (let i=0; i<items.length; i++) {
       onProgress?.(i + 1, items.length, items[i].def.name);
-      await yieldFor(signal);
-      downloads++;
+      await encode(signal);
     }
   }
-  export async function exportFrame() { return { name:'test.png', w:1, h:1, bytes:1 }; }
-  export function exportJSON() { return { name:'test.json' }; }
-  window.__exportTest = { get downloads() { return downloads; }, get pending() { return pending; } };
+  export async function exportFrame(inst, frame, { signal } = {}) {
+    await encode(signal);
+    return { name:inst.def.id + '-' + frame + '.png', w:inst.w, h:inst.h, bytes:1 };
+  }
+  export function exportJSON(inst) { test.live = inst; return { name:'test.json' }; }
 `;
 
 const send = (method, params = {}) => new Promise((resolve, reject) => {
@@ -196,11 +194,14 @@ try {
     await send('Input.dispatchMouseEvent', { type:'mousePressed', x:rect.x, y:rect.y, button:'left', clickCount:1 });
     await send('Input.dispatchMouseEvent', { type:'mouseReleased', x:rect.x, y:rect.y, button:'left', clickCount:1 });
   };
-  const pressKey = async (key, shift = false) => {
-    const code = key === ' ' ? 'Space' : 'Tab', keyCode = key === ' ' ? 32 : 9;
-    const params = { key, code, windowsVirtualKeyCode:keyCode, nativeVirtualKeyCode:keyCode, modifiers:shift ? 8 : 0,
-      ...(key === ' ' ? { text:' ', unmodifiedText:' ' } : {}) };
-    await send('Input.dispatchKeyEvent', { type:'keyDown', ...params });
+  const SHIFT = 8, CTRL = 2;
+  const pressKey = async (key, modifiers = 0) => {
+    const code = key === ' ' ? 'Space' : key === '/' ? 'Slash' : key.length === 1 ? 'Key' + key.toUpperCase() : key;
+    const keyCode = { Backspace:8, Tab:9, Enter:13, Escape:27, Space:32, ArrowLeft:37, ArrowRight:39, Slash:191 }[code]
+      ?? key.toUpperCase().charCodeAt(0);
+    const params = { key, code, windowsVirtualKeyCode:keyCode, nativeVirtualKeyCode:keyCode, modifiers };
+    const text = key === 'Enter' ? '\r' : key.length === 1 && !modifiers ? key : '';
+    await send('Input.dispatchKeyEvent', { type:'keyDown', ...params, text, unmodifiedText:text });
     await send('Input.dispatchKeyEvent', { type:'keyUp', ...params });
   };
   await send('Emulation.setDeviceMetricsOverride', { width:1280, height:900, deviceScaleFactor:1, mobile:false });
@@ -213,14 +214,39 @@ try {
   }
   assert.ok(ready, `application did not initialize: ${JSON.stringify(exceptions)}`);
 
-  // A real Space key must activate focused native buttons rather than the player shortcut.
   await clickAt('#list .card');
   assert.equal(await evaluate(`!document.querySelector('#modal').classList.contains('hidden')`), true, 'a real card click opens the effect dialog');
+  assert.equal(await evaluate(`document.activeElement.id`), 'btn-close', 'shortcuts start with the default dialog focus');
+  await evaluate(`(() => {
+    const scrub = document.querySelector('#scrub');
+    scrub.value = 0;
+    scrub.dispatchEvent(new Event('input'));
+  })()`);
+  const detailState = () => evaluate(`new Promise(resolve => requestAnimationFrame(() => resolve([
+    document.querySelector('#btn-fav').ariaPressed, document.querySelector('#bg-switch .on').dataset.bg,
+    document.querySelector('#scrub').valueAsNumber
+  ])))`);
+  await pressKey('f');
+  await pressKey('b');
+  await pressKey('ArrowRight');
+  assert.deepEqual(await detailState(), ['true', 'dark', 1], 'F, B and frame stepping work from the close button');
+  await evaluate(`document.querySelector('#fold-adv > summary').focus()`);
+  await pressKey('f');
+  await pressKey('ArrowLeft');
+  assert.deepEqual(await detailState(), ['false', 'dark', 0], 'summary focus keeps non-conflicting shortcuts');
+  const frameCount = await evaluate(`(() => {
+    const slider = document.querySelector('#quick-params [aria-label="帧数"]');
+    slider.focus();
+    return slider.valueAsNumber;
+  })()`);
+  await pressKey('ArrowLeft');
+  assert.equal(await evaluate(`document.activeElement.valueAsNumber`), frameCount - 1, 'a focused range owns the arrow keys');
+
+  // A real Space key must activate focused native buttons rather than the player shortcut.
   await evaluate(`document.querySelector('#btn-view').focus()`);
   assert.equal(await evaluate(`document.activeElement.id`), 'btn-view', 'view button receives real focus');
   const playBeforeSpace = await evaluate(`document.querySelector('#btn-play').getAttribute('aria-label')`);
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+  await pressKey(' ');
   assert.equal(await evaluate(`!document.querySelector('#view-menu').classList.contains('hidden')`), true, 'Space activates the focused view button');
   assert.equal(await evaluate(`document.querySelector('#btn-play').getAttribute('aria-label')`), playBeforeSpace, 'Space does not also invoke the player shortcut');
 
@@ -232,27 +258,68 @@ try {
       ...[...document.querySelectorAll('#blend-switch button')].map(b => b.getAttribute('aria-pressed')),
     ];
   })()`), ['false', 'false', 'false', 'true', 'false', 'true'], 'background and blend pressed states track selection');
-  await clickAt('#btn-close');
+  await evaluate(`document.querySelector('#blend-switch [data-blend="add"]').focus()`);
+  await pressKey('Escape');
+  assert.deepEqual(await evaluate(`[
+    document.querySelector('#modal').classList.contains('hidden'), document.querySelector('#view-menu').classList.contains('hidden'),
+    document.querySelector('#btn-view').ariaExpanded, document.activeElement.id
+  ]`), [false, true, 'false', 'btn-view'], 'Escape dismisses only the view menu and returns focus to its trigger');
+  await pressKey('Escape');
+  assert.equal(await evaluate(`document.querySelector('#modal').classList.contains('hidden')`), true, 'next Escape closes the dialog');
+
+  const searches = await evaluate(`(async () => {
+    const search = document.querySelector('#search'), filter = document.querySelector('#filter-playback');
+    const results = {};
+    for (const action of ['clear', 'escape', 'filter']) {
+      search.focus();
+      search.value = 'shield.hex';
+      search.dispatchEvent(new Event('input', { bubbles:true }));
+      if (action === 'clear') document.querySelector('#search-clear').click();
+      if (action === 'escape') search.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }));
+      if (action === 'filter') { filter.value = 'loop'; filter.dispatchEvent(new Event('change')); }
+      const first = document.querySelector('#list .card');
+      await new Promise(resolve => setTimeout(resolve, 140)); // past the search debounce
+      results[action] = [search.value, first?.isConnected];
+    }
+    filter.focus();
+    return results;
+  })()`);
+  await pressKey('Escape');
+  searches.outsideEscape = await evaluate(`document.querySelector('#search').value`);
+  assert.deepEqual(searches, { clear:['', true], escape:['', true], filter:['shield.hex', true], outsideEscape:'shield.hex' },
+    'immediate list updates retire the pending rebuild; Escape outside search preserves its text');
+  await evaluate(`document.querySelector('#btn-clear-filters').click()`);
 
   const categoryId = await evaluate(`(() => {
     const button = [...document.querySelectorAll('#cat-bar [data-cat]')].find(button => button.dataset.cat !== 'all');
     button.focus();
     return button.dataset.cat;
   })()`);
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+  await pressKey(' ');
   assert.equal(await evaluate(`document.activeElement?.dataset.cat`), categoryId, 'Space activation restores focus after rebuilding categories');
 
   // Modified shortcuts and events already claimed by another handler stay untouched.
   const motionBefore = await evaluate(`document.querySelector('#btn-motion').getAttribute('aria-pressed')`);
   await evaluate(`document.querySelector('#btn-motion').focus()`);
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'm', code: 'KeyM', modifiers: 2, windowsVirtualKeyCode: 77, nativeVirtualKeyCode: 77 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'm', code: 'KeyM', modifiers: 2, windowsVirtualKeyCode: 77, nativeVirtualKeyCode: 77 });
+  await pressKey('m', CTRL);
   assert.equal(await evaluate(`document.querySelector('#btn-motion').getAttribute('aria-pressed')`), motionBefore, 'Ctrl+M does not toggle list motion');
   await evaluate(`document.body.addEventListener('keydown', e => { if (e.key === 'r') e.preventDefault(); }, { capture:true, once:true });`);
-  await send('Input.dispatchKeyEvent', { type:'keyDown', key:'r', code:'KeyR', windowsVirtualKeyCode:82, nativeVirtualKeyCode:82 });
-  await send('Input.dispatchKeyEvent', { type:'keyUp', key:'r', code:'KeyR', windowsVirtualKeyCode:82, nativeVirtualKeyCode:82 });
+  await pressKey('r');
   assert.equal(await evaluate(`document.querySelector('#modal').classList.contains('hidden')`), true, 'defaultPrevented shortcut is not handled again');
+  await pressKey('M', SHIFT);
+  assert.equal(await evaluate(`document.querySelector('#btn-motion').ariaPressed`), motionBefore, 'Shift+M is left alone');
+  await pressKey('m');
+  assert.notEqual(await evaluate(`document.querySelector('#btn-motion').ariaPressed`), motionBefore, 'M works on a focused list button');
+  await pressKey('Enter');
+  assert.equal(await evaluate(`document.querySelector('#btn-motion').ariaPressed`), motionBefore, 'Enter still activates that button natively');
+  await pressKey('r');
+  assert.equal(await evaluate(`document.activeElement.id`), 'btn-close', 'R opens a preview from a list button');
+  await pressKey('Escape');
+  await pressKey('/');
+  assert.equal(await evaluate(`document.activeElement.id`), 'search', '/ focuses search after focus returns to the button');
+  await pressKey('r');
+  assert.equal(await evaluate(`document.querySelector('#search').value`), 'r', 'letters remain text inside search');
+  await pressKey('Escape');
 
   await evaluate(`__fxList.onOpen('exp.116')`);
   for (let attempt = 0; attempt < 80; attempt++) {
@@ -278,7 +345,7 @@ try {
     };
   })()`);
   await evaluate(`document.querySelector('#btn-fav').focus()`);
-  await pressKey('Tab', true);
+  await pressKey('Tab', SHIFT);
   const firstShiftTab = await evaluate(`({ active:document.activeElement.outerHTML, expected:document.querySelector('#fold-adv > summary').outerHTML })`);
   assert.equal(await evaluate(`document.activeElement === document.querySelector('#fold-adv > summary')`), true,
     `first Shift+Tab wraps to the real last item when details are closed: ${JSON.stringify({ ...closedDetailsProbe, ...firstShiftTab })}`);
@@ -295,7 +362,7 @@ try {
     assert.equal(await evaluate(`document.activeElement.id`), 'btn-fav', 'Tab from outside the modal re-enters at the first item');
     await evaluate(`document.body.focus()`);
     assert.equal(await evaluate(`document.activeElement === document.body`), true, 'reverse re-entry also starts outside the modal');
-    await pressKey('Tab', true);
+    await pressKey('Tab', SHIFT);
     assert.equal(await evaluate(`document.activeElement === document.querySelector('#fold-adv > summary')`), true, 'Shift+Tab from outside the modal re-enters at the last item');
   } finally {
     await evaluate(bodyTabIndex === null ? `document.body.removeAttribute('tabindex')` : `document.body.setAttribute('tabindex', ${JSON.stringify(bodyTabIndex)})`);
@@ -305,9 +372,9 @@ try {
   await pressKey(' ');
   assert.equal(await evaluate(`document.querySelector('#fold-adv').open`), true, 'Space opens the advanced details natively');
   await evaluate(`document.querySelector('#btn-fav').focus()`);
-  await pressKey('Tab', true);
+  await pressKey('Tab', SHIFT);
   assert.equal(await evaluate(`document.activeElement === document.querySelector('#adv-params input[aria-label="泛光 数值"]')`), true, 'expanded details contributes its actual final control');
-  await pressKey('Tab', true);
+  await pressKey('Tab', SHIFT);
   assert.equal(await evaluate(`document.activeElement === document.querySelector('#adv-params input[aria-label="泛光"]')`), true, 'Shift+Tab reaches the final slider natively');
   await pressKey('Tab');
   assert.equal(await evaluate(`document.activeElement === document.querySelector('#adv-params input[aria-label="泛光 数值"]')`), true, 'the final control is reachable by native forward Tab');
@@ -342,7 +409,7 @@ try {
     ]) {
       await evaluate(`document.querySelector('#trap-excluded').innerHTML = ${JSON.stringify(html)}`);
       await evaluate(`document.querySelector('#btn-fav').focus()`);
-      await pressKey('Tab', true);
+      await pressKey('Tab', SHIFT);
       assert.equal(await evaluate(`document.activeElement.id`), 'trap-outer-summary', `focus trap excludes ${label}, retaining the closed details summary`);
     }
     await evaluate(`document.querySelector('#trap-excluded').replaceChildren()`);
@@ -358,11 +425,18 @@ try {
         document.querySelector('#trap-inner').open = ${innerOpen};
         document.querySelector('#btn-fav').focus();
       })()`);
-      await pressKey('Tab', true);
+      await pressKey('Tab', SHIFT);
       assert.equal(await evaluate(`document.activeElement.id`), expected, `nested details: outer open=${outerOpen}, inner open=${innerOpen}`);
       await pressKey('Tab');
       assert.equal(await evaluate(`document.activeElement.id`), 'btn-fav', 'nested last item wraps forward to the first');
     }
+    await evaluate(`(() => {
+      const editor = document.querySelector('#trap-excluded');
+      editor.contentEditable = 'plaintext-only';
+      editor.focus();
+    })()`);
+    await pressKey('f');
+    assert.equal(await evaluate(`document.querySelector('#trap-excluded').textContent`), 'f', 'editable text owns letter keys');
   } finally {
     await evaluate(`document.querySelector('#trap-fixture').remove()`);
   }
@@ -370,8 +444,7 @@ try {
   const detailsInitiallyOpen = await evaluate(`document.querySelector('#fold-more').open`);
   assert.equal(detailsInitiallyOpen, false);
   await evaluate(`document.querySelector('#fold-more > summary').focus()`);
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+  await pressKey(' ');
   assert.equal(await evaluate(`document.querySelector('#fold-more').open`), true, 'Space keeps native details/summary activation');
 
   const intSync = await evaluate(`(() => {
@@ -398,6 +471,32 @@ try {
     return { number:number.value, slider:slider.value, state:__fxList.getParams('misc.stardust').glow };
   })()`);
   assert.deepEqual(rangeSync, { number:'1.05', slider:'1.05', state:1.05 }, 'range numeric edits align to min-based step and synchronize all sources');
+
+  for (const [id, label, key, value] of [
+    ['explosion.implosion', '坍缩半径', 'radius', 0.88],
+    ['misc.stardust', '泛光', 'bloom', 0.12],
+  ]) {
+    const number = `document.querySelector('#modal input[aria-label="${label} 数值"]')`;
+    const values = () => evaluate(`[
+      document.querySelector('#modal input[aria-label="${label}"]').valueAsNumber, ${number}.valueAsNumber,
+      __fxList.getParams('${id}').${key}, __exportTest.live.p.${key} ?? __exportTest.live.adv.${key}
+    ]`);
+    await evaluate(`(() => {
+      __fxList.onOpen('${id}');
+      ${number}.value = '0.5';
+      ${number}.dispatchEvent(new Event('change', { bubbles:true }));
+      document.querySelector('#btn-reset').click();
+      document.querySelector('#btn-export-json').click();
+      ${number}.closest('details').open = true;
+      ${number}.focus();
+    })()`);
+    const expected = [value, value, value, value];
+    assert.deepEqual(await values(), expected, `${id} ${key}: reset aligns slider, number, state and player`);
+    await pressKey('Backspace');
+    assert.equal(await evaluate(`${number}.value`), '', 'clearing the selected number leaves an empty edit');
+    await pressKey('Tab');
+    assert.deepEqual(await values(), expected, `${id} ${key}: blur restores the unrounded default`);
+  }
 
   const sheetReset = await evaluate(`(() => {
     __fxList.onOpen('light.prism');
@@ -454,40 +553,94 @@ try {
   assert.equal(await evaluate(`({ done:__fxSheet.done, total:__fxSheet.inst.total, disabled:document.querySelector('#sheet').getAttribute('aria-disabled'), tabIndex:document.querySelector('#sheet').tabIndex })`)
     .then(({ done, total, disabled, tabIndex }) => done === total && disabled === 'false' && tabIndex === 0), true, 'completed paint enables the sheet slider');
 
+  const snapshot = await evaluate(`(async () => {
+    const { createEffect } = await import('/src/core/index.js');
+    __fxList.onOpen('shield.hex');
+    const initialFit = __fxSheet.fit;
+    document.querySelector('#fold-more').open = false;
+    const edit = (label, value) => {
+      const input = document.querySelector('#modal input[aria-label="' + label + ' 数值"]');
+      input.value = value;
+      input.dispatchEvent(new Event('change', { bubbles:true }));
+    };
+    edit('重复', 2);
+    const standard = createEffect(__fxSheet.def, __fxList.getParams('shield.hex'));
+    const stripFit = __fxSheet.fit;
+    document.querySelector('#btn-export').click();
+    edit('半径', 0.4);
+    edit('重复', 1);
+    const describe = inst => ({ fit:inst.fit, radius:inst.p.radius, repeat:inst.repeat, aiming:inst.aim.active });
+    return { expected:describe(standard), actual:describe(__exportTest.sheet), initialFit, stripFit,
+      progress:document.querySelector('#btn-export span').textContent, total:standard.total };
+  })()`);
+  assert.ok(snapshot.expected.fit > 1, 'shield.hex needs automatic framing');
+  assert.deepEqual([snapshot.initialFit, snapshot.stripFit], [snapshot.expected.fit, snapshot.expected.fit], 'filmstrip inherits framing on open and edit');
+  assert.deepEqual(snapshot.actual, snapshot.expected, 'sheet uses a normally framed snapshot isolated from subsequent edits');
+  assert.equal(snapshot.progress, '取消导出 · 1/' + snapshot.total, 'cancellable sheet progress includes repeated frames');
   await clickAt('#btn-export');
-  assert.equal(await evaluate(`document.querySelector('#btn-export span').textContent.startsWith('取消导出')`), true, 'sheet export enters a cancellable state');
-  await clickAt('#btn-export');
-  await pause(120);
+  assert.deepEqual(await evaluate(`__exportTest.finish()`), [true], 'sheet export was aborted before encoding finished');
   assert.deepEqual(await evaluate(`({ label:document.querySelector('#btn-export span').textContent, downloads:__exportTest.downloads, pending:__exportTest.pending, toast:document.querySelector('#toast').textContent })`),
     { label:'导出图集', downloads:0, pending:0, toast:'正在取消图集导出…' }, 'sheet export cancellation settles without download or stale UI');
 
   await clickAt('#btn-export-all');
   assert.equal(await evaluate(`document.querySelector('#btn-export-all span').textContent.startsWith('取消批量导出')`), true, 'batch export enters cancellable state');
   await clickAt('#btn-export-all');
-  await pause(120);
+  assert.deepEqual(await evaluate(`__exportTest.finish()`), [true], 'batch export was aborted before encoding finished');
   assert.equal(await evaluate(`({ label:document.querySelector('#btn-export-all span').textContent, downloads:__exportTest.downloads, pending:__exportTest.pending, busy:document.querySelector('#btn-export-all').hasAttribute('aria-busy') })`)
     .then(({ label, downloads, pending, busy }) => label === '批量导出' && downloads === 0 && pending === 0 && !busy), true, 'batch cancellation settles without download or stale progress');
 
-  await clickAt('#btn-export');
-  await clickAt('#btn-export-all');
-  assert.equal(await evaluate(`__exportTest.pending`), 2, 'both export types are awaiting work before effect switch');
-  const toastBeforeSwitch = await evaluate(`document.querySelector('#toast').textContent`);
-  await evaluate(`location.hash = '#exp.117'`);
-  await pause(120);
-  assert.equal(await evaluate(`document.querySelector('#btn-export-all span').textContent`), '批量导出', 'switching effects resets batch export UI');
-  assert.equal(await evaluate(`document.querySelector('#btn-export-all').hasAttribute('aria-busy')`), false);
-  assert.equal(await evaluate(`document.querySelector('#btn-export span').textContent`), '导出图集', 'switching effects resets sheet export UI');
-  const afterBatchSwitch = await evaluate(`({ downloads:__exportTest.downloads, pending:__exportTest.pending, toast:document.querySelector('#toast').textContent })`);
-  assert.deepEqual(afterBatchSwitch, { downloads:0, pending:0, toast:toastBeforeSwitch }, 'switched-away tasks cannot download or overwrite newer UI');
+  const frameState = () => evaluate(`(() => {
+    const b = document.querySelector('#btn-export-frame');
+    return { label:b.querySelector('span').textContent, busy:b.ariaBusy, disabled:b.ariaDisabled };
+  })()`);
+  const frameIdle = { label:'当前帧', busy:null, disabled:null };
+  for (const action of ['switch', 'close']) {
+    for (const selector of ['#btn-export', '#btn-export-all', '#btn-export-frame']) await clickAt(selector);
+    assert.equal(await evaluate(`__exportTest.pending`), 3, `all three exports are pending before ${action}`);
+    const toast = await evaluate(`document.querySelector('#toast').textContent`);
+    if (action === 'switch') {
+      await evaluate(`new Promise(resolve => {
+        window.addEventListener('hashchange', () => resolve(), { once:true });
+        location.hash = '#exp.117';
+      })`);
+    } else {
+      await pressKey('Escape');
+    }
+    assert.deepEqual(await frameState(), frameIdle, `${action} immediately restores the frame button`);
+    assert.deepEqual(await evaluate(`__exportTest.finish()`), [true, true, true], `${action} aborts sheet, batch and frame signals`);
+    assert.deepEqual(await evaluate(`({ hidden:document.querySelector('#modal').classList.contains('hidden'),
+      sheet:document.querySelector('#btn-export span').textContent, batch:document.querySelector('#btn-export-all span').textContent,
+      busy:document.querySelector('#btn-export-all').hasAttribute('aria-busy'), downloads:__exportTest.downloads,
+      pending:__exportTest.pending, toast:document.querySelector('#toast').textContent })`),
+      { hidden:action === 'close', sheet:'导出图集', batch:'批量导出', busy:false, downloads:0, pending:0, toast },
+      `${action} cancels all exports without stale downloads, progress or notifications`);
+  }
 
-  await clickAt('#btn-export');
-  await clickAt('#btn-export-all');
-  assert.equal(await evaluate(`__exportTest.pending`), 2, 'both export types are awaiting bounded work before close');
-  await send('Input.dispatchKeyEvent', { type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27, nativeVirtualKeyCode:27 });
-  await send('Input.dispatchKeyEvent', { type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27, nativeVirtualKeyCode:27 });
-  await pause(120);
-  assert.deepEqual(await evaluate(`({ hidden:document.querySelector('#modal').classList.contains('hidden'), sheet:document.querySelector('#btn-export span').textContent, batch:document.querySelector('#btn-export-all span').textContent, busy:document.querySelector('#btn-export-all').hasAttribute('aria-busy'), downloads:__exportTest.downloads, pending:__exportTest.pending })`),
-    { hidden:true, sheet:'导出图集', batch:'批量导出', busy:false, downloads:0, pending:0 }, 'closing cancels both exports without stale downloads or progress');
+  // Launch exports with the pointer still in the preview. Switch before either encoder returns.
+  await evaluate(`__fxList.onOpen('shield.hit')`);
+  await clickAt('#canvas-wrap');
+  const aim = await evaluate(`(() => {
+    document.querySelector('#btn-export-json').click();
+    document.querySelector('#btn-export').click();
+    const aiming = [__exportTest.live.aim.active, __exportTest.sheet.aim.active];
+    const button = document.querySelector('#btn-export-frame');
+    button.click();
+    __fxList.onOpen('shield.hex');
+    button.focus();
+    return aiming;
+  })()`);
+  assert.deepEqual(aim, [true, false], 'temporary aim stays active only on the live player');
+  await pressKey(' ');
+  await pressKey(' ');
+  assert.equal(await evaluate(`__exportTest.pending`), 3, 'duplicate frame activations start only one replacement');
+  assert.deepEqual(await evaluate(`__exportTest.finish(2)`), [true, true]);
+  assert.deepEqual(await frameState(), { label:'导出中…', busy:'true', disabled:'true' }, 'stale completion cannot reset the new frame button');
+  assert.equal(await evaluate(`document.activeElement.id`), 'btn-export-frame', 'busy frame button retains keyboard focus');
+  assert.deepEqual(await evaluate(`__exportTest.finish()`), [false]);
+  assert.deepEqual(await frameState(), frameIdle, 'successful frame export restores the button');
+  assert.equal(await evaluate(`__exportTest.downloads`), 1, 'only the replacement downloads');
+  assert.match(await evaluate(`document.querySelector('#toast').textContent`), /^shield\.hex-\d+\.png /);
+  await clickAt('#btn-close');
 
   await evaluate(`location.hash = '#not-an-effect'`);
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -498,7 +651,7 @@ try {
     .then((state) => state.hidden && state.hash === ''), true, 'invalid hash returns to the matching list/URL state');
 
   assert.deepEqual(exceptions, [], 'browser runtime has no uncaught exceptions');
-  console.log('UI interaction regressions: native keyboard/focus, modal tab boundaries and nested details, pressed state, numeric sync, pending/completed sheet states, cancellable exports, and hash recovery passed');
+  console.log('UI interaction regressions: keyboard/focus, modal tab boundaries and nested details, search debounce, pressed state, numeric sync, sheet framing and readiness, cancellable exports, and hash recovery passed');
 } finally {
   ws?.close();
   if (browser) {

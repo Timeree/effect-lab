@@ -12,7 +12,7 @@ export default defineEffect({
     { key: 'angle', label: '喷射方向', type: 'range', min: -180, max: 180, step: 1 },
     { key: 'spread', label: '扇形张角', type: 'range', min: 0.1, max: 1.2, step: 0.05 },
     { key: 'tongues', label: '焰舌数量', type: 'int', min: 3, max: 11, step: 1 },
-    { key: 'reach', label: '喷射距离', type: 'range', min: 0.4, max: 1, step: 0.05 },
+    { key: 'reach', label: '喷射距离', type: 'range', min: 0.4, max: 1, step: 0.01 },
   ],
   post: { levels: 8, dither: 0.55, bloom: 0.28 },
   init(c) {

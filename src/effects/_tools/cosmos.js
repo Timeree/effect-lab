@@ -8,6 +8,8 @@ import { TAU, clamp, smoothstep } from '../../core/index.js';
  * rot 必须传 t*TAU*整数（由调用方保证），一个循环恰好转过整数圈 → 无缝。
  */
 export function spiralHeat(s, noise, t, o = {}) {
+  const gain = o.gain ?? 1;
+  if (gain === 0) return;
   const arms = o.arms || 3;
   const twist = o.twist === undefined ? 6 : o.twist;
   const r0 = o.r0 === undefined ? 0.06 : o.r0;
@@ -16,7 +18,6 @@ export function spiralHeat(s, noise, t, o = {}) {
   const P = o.P || 2;
   const warp = o.warp === undefined ? 0.16 : o.warp;
   const rot = o.rot || 0;
-  const gain = o.gain || 1;
   s.each((x, y, px, py) => {
     const w1 = (noise.pfbm2(x * 2.3 + 4.1, y * 2.3 + 1.7 - t * P, P, 3) - 0.5) * 2;
     const w2 = (noise.pfbm2(x * 2.3 + 8.3, y * 2.3 + 6.1 + t * P, P, 3) - 0.5) * 2;
@@ -41,13 +42,14 @@ export function spiralHeat(s, noise, t, o = {}) {
  * P 为 warp 场周期（整数），外层云用 2P 周期并位移 t*2P → 无缝。
  */
 export function nebulaHeat(s, noise, t, o = {}) {
+  const gain = o.gain ?? 1;
+  if (gain === 0) return;
   const freq = o.freq || 2.2;
   const warp = o.warp === undefined ? 0.3 : o.warp;
   const P = o.P || 2;
   const P2 = P * 2;
   const cover = o.cover === undefined ? 0.42 : o.cover;
   const contrast = o.contrast === undefined ? 1.6 : o.contrast;
-  const gain = o.gain || 1;
   const oct = o.oct || 4;
   const radius = o.radius;
   s.each((x, y, px, py) => {

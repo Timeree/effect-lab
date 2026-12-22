@@ -9,7 +9,7 @@ export default defineEffect({
     { key: 'color', label: '主光幕色', type: 'color' },
     { key: 'core', label: '副光幕色', type: 'color' },
     { key: 'curtains', label: '光幕数量', type: 'int', min: 2, max: 8, step: 1 },
-    { key: 'height', label: '光幕高度', type: 'range', min: 0.4, max: 1, step: 0.05 },
+    { key: 'height', label: '光幕高度', type: 'range', min: 0.4, max: 1, step: 0.01 },
     { key: 'sway', label: '摆动幅度', type: 'range', min: 0.1, max: 0.6, step: 0.02 },
   ],
   post: { levels: 9, dither: 0.6, bloom: 0.2 },

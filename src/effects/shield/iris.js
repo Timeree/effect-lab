@@ -9,7 +9,7 @@ export default defineEffect({
     { key: 'color', label: '叶片色', type: 'color' },
     { key: 'core', label: '边缘色', type: 'color' },
     { key: 'blades', label: '叶片数量', type: 'int', min: 4, max: 12, step: 1 },
-    { key: 'radius', label: '屏障半径', type: 'range', min: 0.4, max: 0.85, step: 0.05 },
+    { key: 'radius', label: '屏障半径', type: 'range', min: 0.4, max: 0.85, step: 0.01 },
     { key: 'aperture', label: '核心开度', type: 'range', min: 0.18, max: 0.6, step: 0.02 },
   ],
   post: { levels: 8, dither: 0.45, bloom: 0.18 },

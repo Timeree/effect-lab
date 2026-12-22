@@ -18,6 +18,7 @@ export class Surface {
     this.heat = null; // 可选的标量场（热度），供 emit() 映射成颜色
     this._b1 = null;
     this._b2 = null;
+    this._bRow = null;
     this.setZoom(zoom);
   }
 
@@ -385,43 +386,58 @@ export class Surface {
     // 超过画布长边后只是重复边缘采样，不再增加空间细节；限制窗口也避免无界循环。
     const r = Math.min(Math.max(1, Math.round(radius)), Math.max(w, h));
     const n = w * h * 4;
-    if (!this._b1) { this._b1 = new Float32Array(n); this._b2 = new Float32Array(n); }
+    if (!this._b1) {
+      this._b1 = new Float32Array(n);
+      this._b2 = new Float32Array(n);
+      this._bRow = new Float64Array(w * 4); // 纵向各列的 RGBA 滑窗和，保留 JS Number 精度
+    }
     boxH(data, this._b1, w, h, r);
-    boxV(this._b1, this._b2, w, h, r);
+    boxV(this._b1, this._b2, w, h, r, this._bRow);
     boxH(this._b2, this._b1, w, h, r);
-    boxV(this._b1, this._b2, w, h, r);
+    boxV(this._b1, this._b2, w, h, r, this._bRow);
     const b = this._b2;
     for (let i = 0; i < n; i++) data[i] += b[i] * strength;
   }
 }
 
+// 横纵滑窗都先算进出样本之差，再加到窗口和上；改变运算顺序会影响浮点舍入。
 function boxH(src, dst, w, h, r) {
   const k = 1 / (r + r + 1);
   for (let y = 0; y < h; y++) {
     const row = y * w * 4;
-    for (let c = 0; c < 4; c++) {
-      let acc = 0;
-      const base = row + c;
-      for (let i = -r; i <= r; i++) acc += src[base + Math.min(w - 1, Math.max(0, i)) * 4];
-      for (let x = 0; x < w; x++) {
-        dst[base + x * 4] = acc * k;
-        acc += src[base + Math.min(w - 1, x + r + 1) * 4] - src[base + Math.max(0, x - r) * 4];
-      }
+    let red = 0, green = 0, blue = 0, alpha = 0;
+    for (let i = -r; i <= r; i++) {
+      const j = row + Math.min(w - 1, Math.max(0, i)) * 4;
+      red += src[j]; green += src[j + 1]; blue += src[j + 2]; alpha += src[j + 3];
+    }
+    for (let x = 0; x < w; x++) {
+      const j = row + x * 4;
+      dst[j] = red * k; dst[j + 1] = green * k; dst[j + 2] = blue * k; dst[j + 3] = alpha * k;
+      const add = row + Math.min(w - 1, x + r + 1) * 4;
+      const sub = row + Math.max(0, x - r) * 4;
+      red += src[add] - src[sub];
+      green += src[add + 1] - src[sub + 1];
+      blue += src[add + 2] - src[sub + 2];
+      alpha += src[add + 3] - src[sub + 3];
     }
   }
 }
 
-function boxV(src, dst, w, h, r) {
+function boxV(src, dst, w, h, r, acc) {
   const k = 1 / (r + r + 1), stride = w * 4;
-  for (let x = 0; x < w; x++) {
-    const base = x * 4;
-    for (let c = 0; c < 4; c++) {
-      let acc = 0;
-      for (let i = -r; i <= r; i++) acc += src[base + Math.min(h - 1, Math.max(0, i)) * stride + c];
-      for (let y = 0; y < h; y++) {
-        dst[base + y * stride + c] = acc * k;
-        acc += src[base + Math.min(h - 1, y + r + 1) * stride + c] - src[base + Math.max(0, y - r) * stride + c];
-      }
+  // 整行推进所有列的窗口，连续读写，避免按列跨行访问。
+  acc.fill(0);
+  for (let i = -r; i <= r; i++) {
+    const row = Math.min(h - 1, Math.max(0, i)) * stride;
+    for (let j = 0; j < stride; j++) acc[j] += src[row + j];
+  }
+  for (let y = 0; y < h; y++) {
+    const row = y * stride;
+    const add = Math.min(h - 1, y + r + 1) * stride;
+    const sub = Math.max(0, y - r) * stride;
+    for (let j = 0; j < stride; j++) {
+      dst[row + j] = acc[j] * k;
+      acc[j] += src[add + j] - src[sub + j];
     }
   }
 }

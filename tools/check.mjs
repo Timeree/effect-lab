@@ -1,13 +1,42 @@
 // 回归校验：逐个特效检查定义合法性、可渲染性、确定性、循环无缝性与参数鲁棒性
 //   node tools/check.mjs            # 全部特效
 //   node tools/check.mjs light      # 只检查某个分类
-//   node tools/check.mjs --deep     # 逐参数上下界，检查浮点缓冲与热度场
+//   node tools/check.mjs --deep     # 逐参数检查边界有限值及可见画面变化
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const { listEffects, createEffect, ADVANCED_KEYS } = await import(pathToFileURL(path.join(root, 'src/core/index.js')).href);
+const { listEffects, createEffect, ADVANCED_KEYS, ADVANCED_SCHEMA } = await import(pathToFileURL(path.join(root, 'src/core/index.js')).href);
 await import(pathToFileURL(path.join(root, 'src/effects/index.js')).href);
+
+function numericStep(f) {
+  if (f.step !== undefined) return f.step;
+  return f.type === 'int' ? 1 : 0.01;
+}
+
+/** 原生滑杆会吸附到 min + n * step，默认值需与数值框及渲染参数一致。 */
+export function assertNumericDefaults(def) {
+  const problems = [];
+  const check = (f, v, key = f.key) => {
+    if (f.type !== 'range' && f.type !== 'int') return;
+    const step = numericStep(f);
+    if (!Number.isFinite(step) || step <= 0 || (f.type === 'int' && !Number.isInteger(step))) {
+      problems.push(`参数 ${key} 的 step ${step} 无效`);
+    } else if (!Number.isFinite(v) || v < f.min || v > f.max) {
+      problems.push(`参数 ${key} 默认值 ${v} 超出 [${f.min}, ${f.max}]`);
+    } else {
+      const ticks = (v - f.min) / step;
+      if (!Number.isFinite(ticks) || Math.abs(ticks - Math.round(ticks)) > 1e-9) {
+        problems.push(`参数 ${key} 默认值 ${v} 未对齐步进（min=${f.min}, step=${step}）`);
+      }
+    }
+  };
+  for (const f of def.schema) check(f, def.params[f.key]);
+  for (const f of ADVANCED_SCHEMA) {
+    if (def.post && Object.hasOwn(def.post, f.key)) check(f, def.post[f.key], `post.${f.key}`);
+  }
+  return problems;
+}
 
 /** Return configuration mismatches so the CLI can report them as effect failures. */
 export function assertConfiguration(def, params, instance) {
@@ -33,15 +62,6 @@ export function assertConfiguration(def, params, instance) {
   check('画布高度 ', instance.h, expectedH);
   return problems;
 }
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-const onlyCat = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
-const deep = process.argv.includes('--deep');
-const effects = listEffects(onlyCat);
-if (!effects.length) { console.error(`没有匹配的特效分类：${onlyCat || '(全部)'}`); process.exit(1); }
-let failed = 0;
-const rows = [];
-let boundaryCases = 0;
 
 function frameStats(fr) {
   let count = 0, sum = 0;
@@ -74,15 +94,89 @@ function renderAll(inst, checkFloat = true) {
   return frames;
 }
 
+function visibleChange(before, after) {
+  return before.some(({ data: a }, frame) => {
+    const b = after[frame].data;
+    for (let i = 0; i < a.length; i += 4) {
+      if (a[i + 3] !== b[i + 3]) return true;
+      // 量化后全透明的像素仍可能保留不同的 RGB。
+      if (a[i + 3] && (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2])) return true;
+    }
+    return false;
+  });
+}
+
+function boundaryValues(field) {
+  if (field.type === 'range' || field.type === 'int') return [field.min, field.max];
+  if (field.type === 'bool') return [false, true];
+  if (field.type === 'color') return ['#000000', '#ffffff'];
+  if (field.type === 'select') return field.options.map(([value]) => value);
+  return [];
+}
+
+function extraValues(field, initial, bounds) {
+  const values = new Set([initial]);
+  if (field.type === 'range' || field.type === 'int') {
+    // 周期或对称图形的两端、正中间可能完全重合，另取偏离中点的合法档位。
+    const step = numericStep(field);
+    const tick = Math.round(0.37 * (field.max - field.min) / step);
+    values.add(Number((field.min + tick * step).toFixed(12)));
+  } else if (field.type === 'color') values.add('#ff0080');
+  return [...values].filter((v) => !bounds.includes(v));
+}
+
+/** 每次只改变一个专属参数；允许关闭某一层后画面全空。 */
+export function checkParameterEffects(def) {
+  const errors = [], inactive = [], sameEnds = [];
+  let boundaryCases = 0;
+  for (const field of def.schema) {
+    const { key } = field;
+    const bounds = boundaryValues(field);
+    if (!bounds.length) { errors.push(`参数 ${key} 没有可检查的边界`); continue; }
+    const render = (value, config) => renderAll(createEffect(def, { ...config, [key]: value }, { fit: false }));
+    const quick = (value) => render(value, { size: 24, frames: 5 });
+    const samples = [];
+    // 先逐帧检查所有边界和选项的浮点缓冲、热度场，即使已经观察到变化也不跳过。
+    for (const value of bounds) {
+      boundaryCases++;
+      try { samples.push(quick(value)); }
+      catch (e) { errors.push(`参数边界 ${key}=${value}：${e.message}`); }
+    }
+    if (samples.length !== bounds.length) continue;
+    if (samples.slice(1).some((frames) => visibleChange(samples[0], frames))) continue;
+
+    // 仅对同图字段用另一种子、默认帧数复核，避免漏掉短暂或很小的细节。不同配置间不比较。
+    try {
+      const retry = (value) => render(value, { size: 48, seed: 777 });
+      const reference = retry(bounds[0]);
+      if (bounds.slice(1).some((value) => visibleChange(reference, retry(value)))) continue;
+      const extras = extraValues(field, def.params[key], bounds);
+      if (extras.some((value) => visibleChange(samples[0], quick(value)) || visibleChange(reference, retry(value)))) {
+        sameEnds.push(`${key}(${bounds.join('/')})`);
+      } else inactive.push(key);
+    } catch (e) { errors.push(`参数复核 ${key}：${e.message}`); }
+  }
+  return { boundaryCases, errors, inactive, sameEnds };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const onlyCat = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
+const deep = process.argv.includes('--deep');
+const effects = listEffects(onlyCat);
+if (!effects.length) { console.error(`没有匹配的特效分类：${onlyCat || '(全部)'}`); process.exit(1); }
+let failed = 0;
+const rows = [];
+let boundaryCases = 0, checkedFields = 0, inactiveFields = 0;
+
 for (const def of effects) {
   const problems = [];
   let info = '';
   try {
     // --- 定义合法性 ---
+    problems.push(...assertNumericDefaults(def));
     for (const f of def.schema) {
       const v = def.params[f.key];
       if (ADVANCED_KEYS.includes(f.key)) problems.push(`参数名 ${f.key} 使用了保留字`);
-      if ((f.type === 'range' || f.type === 'int') && (v < f.min || v > f.max)) problems.push(`参数 ${f.key} 默认值 ${v} 超出 [${f.min}, ${f.max}]`);
       if (f.type === 'select' && !f.options.some(([val]) => val === v)) problems.push(`参数 ${f.key} 默认值不在选项中`);
       if (f.type === 'color' && !/^#[0-9a-f]{6}$/i.test(v)) problems.push(`参数 ${f.key} 默认颜色非法`);
       if (!f.label) problems.push(`参数 ${f.key} 缺少 label`);
@@ -150,21 +244,13 @@ for (const def of effects) {
         const endpointDiff = diff(start, end);
         if (endpointDiff > 0.5) problems.push(`连续循环端点不闭合：t=0 与 t=1 差 ${endpointDiff.toFixed(2)}`);
       }
-      for (const field of def.schema) {
-        let values = [];
-        if (field.type === 'range' || field.type === 'int') values = [field.min, field.max];
-        else if (field.type === 'bool') values = [false, true];
-        else if (field.type === 'color') values = ['#000000', '#ffffff'];
-        else if (field.type === 'select') values = field.options.map(([value]) => value);
-        for (const value of values) {
-          boundaryCases++;
-          try {
-            const alt = createEffect(def, { size: 24, frames: 5, [field.key]: value }, { fit: false });
-            // 关闭亮度、粒子数量等参数允许画面全空；这里检查异常与浮点有限值。
-            renderAll(alt);
-          } catch (e) { problems.push(`参数边界 ${field.key}=${value}：${e.message}`); }
-        }
-      }
+      const result = checkParameterEffects(def);
+      boundaryCases += result.boundaryCases;
+      checkedFields += def.schema.length;
+      inactiveFields += result.inactive.length;
+      problems.push(...result.errors);
+      for (const key of result.inactive) problems.push(`参数 ${key} 未生效：24px 和 48px 下所测取值的可见 RGBA8 均逐帧相同`);
+      if (result.sameEnds.length) info += ` 端点同图、补测有效：${result.sameEnds.join('、')}`;
     }
 
     info = `${String(inst.w).padStart(3)}×${String(inst.h).padEnd(3)} ${String(inst.frames).padStart(2)}帧 ${def.loop ? '循环' : '单次'}${info}`;
@@ -182,6 +268,9 @@ for (const r of rows) {
   for (const p of r.problems) console.log(`    - ${p}`);
 }
 console.log(`\n共 ${rows.length} 个特效，${failed} 个有问题`);
-if (deep) console.log(`逐参数边界：${boundaryCases} 组（24px / 5 帧，逐帧检查 RGBA 与热度场有限值）`);
+if (deep) {
+  console.log(`逐参数边界：${boundaryCases} 组（24px / 5 帧，逐帧检查 RGBA 与热度场有限值）`);
+  console.log(`专属参数生效检查：${checkedFields} 个字段，${inactiveFields} 个未生效（可见 RGBA8）`);
+}
 process.exit(failed ? 1 : 0);
 }

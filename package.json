@@ -15,7 +15,10 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node tools/test-core.mjs && node tools/test-check.mjs && node tools/test-build.mjs && node tools/test-ui.mjs && node tools/test-player.mjs && node tools/test-exporter.mjs && node tools/test-heat-layers.mjs && node tools/test-effect-loops.mjs && node tools/test-server.mjs",
+    "test": "npm run test:core && npm run test:ui && npm run test:effects && node tools/test-build.mjs && node tools/test-server.mjs",
+    "test:core": "node tools/test-core.mjs && node tools/test-periodic-noise.mjs && node tools/test-bloom.mjs",
+    "test:ui": "node tools/test-ui.mjs && node tools/test-player.mjs && node tools/test-sheet.mjs && node tools/test-exporter.mjs",
+    "test:effects": "node tools/test-check.mjs && node tools/test-heat-layers.mjs && node tools/test-effect-loops.mjs && node tools/test-effect-motion.mjs",
     "test:browser": "node tools/test-ui-interactions.mjs && node tools/browser-ux.mjs",
     "dev": "node tools/build.mjs && node server.mjs",
     "start": "node server.mjs",

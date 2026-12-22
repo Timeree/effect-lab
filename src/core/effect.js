@@ -21,7 +21,7 @@ const FIT_PROBE = 40; // 探针长边像素数（越小量测越快）
 const FIT_FRAMES = 4; // 探针最多采样几帧
 let FIT_PROBING = false; // 防止量测时递归再次量测
 const FIT_CACHE = new Map(); // 同一组参数只需量测一次
-const MAX_RENDER_SHEET_BYTES = 128 * 1024 * 1024; // renderSheet 单次 RGBA 输出缓冲上限：128 MiB
+const MAX_RENDER_BYTES = 128 * 1024 * 1024; // 单帧和整张图集的 RGBA8 输出缓冲上限：128 MiB
 /** 一次性爆发型分类播完一轮后停在末帧的秒数（开火/闪光很短，爆炸/冲击波留长一点） */
 const HOLD_BY_CATEGORY = { flash: 0.2, muzzle: 0.2, explosion: 1, shockwave: 1 };
 
@@ -37,34 +37,51 @@ export const ADVANCED_SCHEMA = [
   { key: 'scale', label: '导出放大', type: 'int', min: 1, max: 8, step: 1, hint: '导出 PNG 时每个像素放大几倍' },
   { key: 'levels', label: '色阶', type: 'int', min: 2, max: 32, step: 1, hint: '颜色量化级数，越少越像像素画' },
   { key: 'alphaLevels', label: '透明色阶', type: 'int', min: 0, max: 16, step: 1, hint: '透明度量化级数，0 表示与色阶相同；2 为硬边' },
-  { key: 'dither', label: '抖动', type: 'range', min: 0, max: 1, step: 0.05, hint: '色阶之间的有序抖动' },
-  { key: 'bloom', label: '泛光', type: 'range', min: 0, max: 1, step: 0.05, hint: '柔和辉光强度' },
+  { key: 'dither', label: '抖动', type: 'range', min: 0, max: 1, step: 0.01, hint: '色阶之间的有序抖动' },
+  { key: 'bloom', label: '泛光', type: 'range', min: 0, max: 1, step: 0.01, hint: '柔和辉光强度' },
 ];
+
+/** 按最终输出尺寸校验，必须在渲染和分配像素缓冲前调用。 */
+function scaledLayout(inst, scale, sheet = false) {
+  if (!Number.isFinite(scale)) throw new RangeError('放大倍数 scale 必须是有限数');
+  const k = Math.max(1, Math.round(scale));
+  const fw = inst.w * k, h = inst.h * k;
+  const w = sheet ? fw * inst.total : fw, bytes = w * h * 4;
+  const label = sheet ? '图集' : '单帧';
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || !Number.isSafeInteger(bytes)) {
+    throw new RangeError(`${label}尺寸或字节数超出安全整数范围：${w}×${h}，${bytes} bytes`);
+  }
+  if (bytes > MAX_RENDER_BYTES) {
+    const method = sheet ? 'renderSheet' : 'renderFrameScaled';
+    throw new RangeError(`${label}尺寸 ${w}×${h} 需要 ${bytes} bytes，超过 ${method} 上限 ${MAX_RENDER_BYTES} bytes`);
+  }
+  return { k, fw, w, h, bytes };
+}
 
 /** 把一帧最近邻放大后写入目标缓冲；逐源行扩展，避免按输出像素反复除法取样。 */
 function blitScaledFrame(src, sw, sh, scale, dst, dstW, dstX = 0) {
   const rowBytes = sw * scale * 4;
   if (scale === 1) {
+    if (dstW === sw) { dst.set(src); return; }
     for (let y = 0; y < sh; y++) {
       dst.set(src.subarray(y * sw * 4, (y + 1) * sw * 4), (y * dstW + dstX) * 4);
     }
     return;
   }
 
-  const row = new Uint8ClampedArray(rowBytes);
+  // 每行直接写入目标，再向下复制，复用目标时也无需临时行缓冲。
   for (let y = 0; y < sh; y++) {
-    const srcRow = y * sw * 4;
+    const srcRow = y * sw * 4, row = (y * scale * dstW + dstX) * 4;
     for (let x = 0; x < sw; x++) {
       const si = srcRow + x * 4, r = src[si], g = src[si + 1], b = src[si + 2], a = src[si + 3];
-      const dx = x * scale * 4;
+      const dx = row + x * scale * 4;
       for (let k = 0; k < scale; k++) {
         const di = dx + k * 4;
-        row[di] = r; row[di + 1] = g; row[di + 2] = b; row[di + 3] = a;
+        dst[di] = r; dst[di + 1] = g; dst[di + 2] = b; dst[di + 3] = a;
       }
     }
-    for (let ky = 0; ky < scale; ky++) {
-      const dy = y * scale + ky;
-      dst.set(row, (dy * dstW + dstX) * 4);
+    for (let ky = 1; ky < scale; ky++) {
+      dst.copyWithin(row + ky * dstW * 4, row, row + rowBytes);
     }
   }
 }
@@ -257,13 +274,15 @@ export class EffectInstance {
     const prop = Math.max(this.w, this.h);
     const pw = Math.max(8, Math.round((long * this.w) / prop));
     const ph = Math.max(8, Math.round((long * this.h) / prop));
-    const ctx = this.ctx, prev = { s: ctx.s, w: ctx.w, h: ctx.h, t: ctx.t, frame: ctx.frame, time: ctx.time };
-    const prevSurface = this.surface;
+    const ctx = this.ctx, prev = { s: ctx.s, w: ctx.w, h: ctx.h, t: ctx.t, frame: ctx.frame, time: ctx.time, aim: ctx.aim };
+    const prevSurface = this.surface, prevAim = this.aim;
     let mx = 0, my = 0;
     FIT_PROBING = true;
     try {
       const probe = new Surface(pw, ph, FIT_ZOOM);
       this.surface = probe;
+      // 取景缓存只对应静态参数，探针不能读写当前鼠标姿态。
+      this.aim = ctx.aim = { active: false, x: 0, y: 0, angle: 0 };
       ctx.s = probe; ctx.w = pw; ctx.h = ph; ctx.frames = this.frames;
       const unit = probe.unit, d = probe.data;
       const bloomR = Math.max(1, Math.min(pw, ph) / 20), bloomK = this.adv.bloom;
@@ -295,6 +314,7 @@ export class EffectInstance {
       }
     } finally {
       this.surface = prevSurface;
+      this.aim = prevAim; ctx.aim = prev.aim;
       ctx.s = prev.s; ctx.w = prev.w; ctx.h = prev.h; ctx.t = prev.t; ctx.frame = prev.frame; ctx.time = prev.time;
       FIT_PROBING = false;
     }
@@ -337,33 +357,37 @@ export class EffectInstance {
     return { w, h, data: data.slice() };
   }
 
-  /** 渲染单帧并按整数倍放大（导出单帧用） */
-  renderFrameScaled(i, scale = this.adv.scale) {
-    const k = Math.max(1, Math.round(scale));
+  /** 最近邻放大单帧；默认独立持有像素，可传入等长的 Uint8ClampedArray 复用。 */
+  renderFrameScaled(i, scale = this.adv.scale, target = undefined) {
+    const { k, w, h, bytes } = scaledLayout(this, scale);
+    if (target !== undefined) {
+      if (!(target instanceof Uint8ClampedArray)) throw new TypeError('target 必须是 Uint8ClampedArray');
+      if (target.length !== bytes) throw new RangeError(`target 长度应为 ${bytes}（${w}×${h} RGBA8），实际为 ${target.length}`);
+      if (target.buffer === this.out.data.buffer) throw new RangeError('target 不得与内部输出缓冲共用内存');
+    }
     const fr = this.renderFrame(i);
-    const w = fr.w * k, h = fr.h * k;
-    const data = new Uint8ClampedArray(w * h * 4);
+    const data = target ?? new Uint8ClampedArray(bytes);
     blitScaledFrame(fr.data, fr.w, fr.h, k, data, w);
     return { w, h, data };
   }
 
   /** 渲染整张横向图集；scale 为每个像素的整数放大倍数，RGBA 缓冲超过 128 MiB 时抛出 RangeError。 */
   renderSheet(scale = this.adv.scale) {
-    const k = Math.max(1, Math.round(scale));
-    const fw = this.w * k, fh = this.h * k, n = this.total;
-    const sheetW = fw * n, bytes = sheetW * fh * 4;
-    if (!Number.isSafeInteger(sheetW) || !Number.isSafeInteger(fh) || !Number.isSafeInteger(bytes)) {
-      throw new RangeError(`图集尺寸或字节数超出安全整数范围：${sheetW}×${fh}，${bytes} bytes`);
-    }
-    if (bytes > MAX_RENDER_SHEET_BYTES) {
-      throw new RangeError(`图集尺寸 ${sheetW}×${fh} 需要 ${bytes} bytes，超过 renderSheet 上限 ${MAX_RENDER_SHEET_BYTES} bytes`);
-    }
+    const { k, fw, w, h, bytes } = scaledLayout(this, scale, true);
     const data = new Uint8ClampedArray(bytes);
-    for (let f = 0; f < n; f++) {
+    for (let f = 0; f < this.frames; f++) {
       const fr = this.renderFrame(f).data;
-      blitScaledFrame(fr, this.w, this.h, k, data, fw * n, f * fw);
+      blitScaledFrame(fr, this.w, this.h, k, data, w, f * fw);
     }
-    return { w: sheetW, h: fh, data };
+    // renderFrame 按周期取模；在输出缓冲内逐行复制首个周期的 RGBA8 字节。
+    if (this.repeat > 1) {
+      const cycleBytes = fw * this.frames * 4;
+      for (let y = 0; y < h; y++) {
+        const row = y * w * 4;
+        for (let r = 1; r < this.repeat; r++) data.copyWithin(row + r * cycleBytes, row, row + cycleBytes);
+      }
+    }
+    return { w, h, data };
   }
 
   /** 导出用元数据 */
@@ -383,6 +407,7 @@ export class EffectInstance {
       seed: this.adv.seed,
       blend: this.def.blend || 'normal',
       params: { ...this.p },
+      advanced: { ...this.adv },
     };
   }
 }

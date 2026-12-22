@@ -9,7 +9,7 @@ export default defineEffect({
     { key: 'color', label: '莲瓣色', type: 'color' },
     { key: 'core', label: '花心色', type: 'color' },
     { key: 'petals', label: '每层瓣数', type: 'int', min: 5, max: 12, step: 1 },
-    { key: 'radius', label: '展开半径', type: 'range', min: 0.35, max: 0.85, step: 0.05 },
+    { key: 'radius', label: '展开半径', type: 'range', min: 0.35, max: 0.85, step: 0.01 },
     { key: 'layers', label: '花瓣层数', type: 'int', min: 1, max: 3, step: 1 },
   ],
   post: { levels: 10, dither: 0.55, bloom: 0.25 },

@@ -9,7 +9,7 @@ export default defineEffect({
     { key: 'color', label: '护壁色', type: 'color' },
     { key: 'core', label: '亮芯色', type: 'color' },
     { key: 'petals', label: '护瓣数量', type: 'int', min: 3, max: 10, step: 1 },
-    { key: 'radius', label: '护壁半径', type: 'range', min: 0.35, max: 0.8, step: 0.05 },
+    { key: 'radius', label: '护壁半径', type: 'range', min: 0.35, max: 0.8, step: 0.01 },
     { key: 'breath', label: '开合幅度', type: 'range', min: 0, max: 0.22, step: 0.01 },
   ],
   post: { levels: 9, dither: 0.5, bloom: 0.16 },

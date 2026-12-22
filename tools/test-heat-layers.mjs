@@ -1,6 +1,10 @@
 // 回归：不同 heat 图层必须在 emit 之间清场，且清场不得擦除已绘制的像素。
 import assert from 'node:assert/strict';
-import { createEffect } from '../src/core/index.js';
+import test from 'node:test';
+import { createEffect, Surface } from '../src/core/index.js';
+import { nebulaHeat, spiralHeat } from '../src/effects/_tools/cosmos.js';
+import gid114 from '../src/effects/experimental/gid114.js';
+import gid115 from '../src/effects/experimental/gid115.js';
 import gid121 from '../src/effects/experimental/gid121.js';
 import gid126 from '../src/effects/experimental/gid126.js';
 
@@ -58,3 +62,55 @@ function assertSeparatedHeatLayers(def) {
 
 assertSeparatedHeatLayers(gid121);
 assertSeparatedHeatLayers(gid126);
+
+function alphaSum(data) {
+  let sum = 0;
+  for (let i = 3; i < data.length; i += 4) sum += data[i];
+  return sum;
+}
+
+for (const def of [gid114, gid115]) {
+  for (const [size, seed] of [[48, 1], [80, 777]]) {
+    test(`${def.id} size=${size} seed=${seed} 关闭雾层后保留主体，逐帧可复现`, () => {
+      // 固定取景，避免雾层改变构图后干扰透明度比较。
+      const [off, on] = [0, 1].map((haze) => {
+        const inst = createEffect(def, { size, seed, haze }, { fit: false });
+        const frames = Array.from({ length: inst.frames }, (_, i) => inst.snapshot(i).data);
+        for (let i = inst.frames - 1; i >= 0; i--) {
+          assert.deepEqual(inst.renderFrame(i).data, frames[i], `haze=${haze} 第 ${i} 帧倒序重播不一致`);
+        }
+        return frames;
+      });
+      const identical = off.filter((data, i) => data.every((v, j) => v === on[i][j])).length;
+      assert.equal(identical, 0, `haze=0 与 1 有 ${identical}/${off.length} 帧 RGBA 完全相同`);
+      for (const [i, data] of off.entries()) {
+        const alpha = alphaSum(data);
+        assert.ok(alpha > 0, `第 ${i} 帧关闭雾层后主体不得消失`);
+        assert.ok(alpha < alphaSum(on[i]), `第 ${i} 帧关闭雾层后总不透明度应降低`);
+      }
+    });
+  }
+}
+
+for (const draw of [nebulaHeat, spiralHeat]) {
+  test(`${draw.name} 零增益跳过采样并保留已有图层，默认增益为 1`, () => {
+    const s = new Surface(16, 16);
+    s.addPx(2, 3, 1, 0.5, 0.25, 0.8);
+    s.heatPx(5, 6, 0.75);
+    const pixels = s.data.slice(), heat = s.heat.slice();
+    let samples = 0;
+    const noise = { pfbm2() { samples++; return 0.75; } };
+    draw(s, noise, 0.25, { gain: 0 });
+    assert.equal(samples, 0, '关闭图层时不应采样噪声');
+    assert.deepEqual(s.data, pixels, '不得改变已绘像素');
+    assert.deepEqual(s.heat, heat, '不得改变已有热度');
+
+    s.clear();
+    draw(s, noise, 0.25);
+    const defaults = s.heat.slice();
+    assert.ok(defaults.some((v) => v > 0), '未传增益时应产生热度');
+    s.clear();
+    draw(s, noise, 0.25, { gain: 1 });
+    assert.deepEqual(s.heat, defaults);
+  });
+}

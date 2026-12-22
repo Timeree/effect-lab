@@ -34,12 +34,15 @@ npm run dev      # 构建一次并启动 http://localhost:5173
 |---|---|
 | `npm run dev` | 构建一次，再启动本地预览服务器（端口默认 5173，可用 `node server.mjs 端口` 改） |
 | `npm start` | 只启动本地服务器（不重新构建） |
-| `npm test` | 核心、参数配置、单文件构建资源、UI 调度、播放器、导出、热度层、循环接缝和静态服务器回归 |
-| `npm run test:browser` | Chromium 浏览器回归：真实键盘/点击交互，以及多视口、触屏、弹窗焦点和动效状态 UX 检查；`browser-ux` 需先构建并启动 `node server.mjs 5199` |
+| `npm test` | 运行以下三组单测，以及单文件构建和静态服务器回归 |
+| `npm run test:core` | 渲染与内存边界、参数复现、周期噪声和泛光像素对照 |
+| `npm run test:ui` | 缩略图调度、播放器、胶片预览和导出 |
+| `npm run test:effects` | 参数配置与步进、热度分层、循环接缝、运动方向和闪烁控制 |
+| `npm run test:browser` | Chromium 回归：键盘、点击、触屏、弹窗焦点、列表末帧及预览与实际 PNG 的像素对照；需先构建并启动 `node server.mjs 5199` |
 | `npm run check` | 回归校验:逐个特效检查定义合法性、可渲染性、确定性、循环无缝、参数鲁棒性 |
-| `npm run check:deep` | 独立测试全部特效参数边界，并检查连续循环端点 |
+| `npm run check:deep` | 独立测试全部特效参数边界、专属参数是否产生可见像素变化以及连续循环端点 |
 | `npm run sheets` | 批量渲染图集到 `/tmp/pvfx-sheets`(可选 `--out --size --frames --scale --cols --bg --params`) |
-| `node tools/browser-stress.mjs` | Chromium 390×844 触屏视口 + 4 倍 CPU 节流检查（默认滚动 120 秒，并检查分帧导出的响应性/一致性/取消；需先启动 `node server.mjs 5199`） |
+| `node tools/browser-stress.mjs` | Chromium 390×844 触屏视口 + 4 倍 CPU 节流（默认滚动 120 秒，检查导出响应、取消和落盘 PNG 像素；加 `--duration 15000 --all-playback` 可滚动 15 秒并审计全库播放；需先启动 `node server.mjs 5199`） |
 | `npm run build` | 生成 `dist/`(线上双文件包)与单文件 `effect-lab.html` |
 
 ## 项目结构
@@ -77,16 +80,21 @@ effect-lab/
 │       └── dom.js           DOM 工具
 └── tools/
     ├── test-core.mjs         核心 API 回归测试
+    ├── test-bloom.mjs        泛光滑窗 Float32 一致性
+    ├── test-periodic-noise.mjs 周期噪声缓存精度与确定性
     ├── test-check.mjs        特效配置与边界断言
     ├── test-build.mjs        单文件资源完整性扫描回归
     ├── test-ui.mjs           UI 调度与海报缓存回归
     ├── test-player.mjs       播放器缓存与预取回归
+    ├── test-sheet.mjs        胶片取景、重复、选帧与取消
     ├── test-exporter.mjs     导出边界、清理与取消回归
     ├── test-heat-layers.mjs  多热度层隔离回归
     ├── test-effect-loops.mjs 连续时间循环接缝回归
+    ├── test-effect-motion.mjs 运动方向与闪烁参数回归
     ├── test-server.mjs      静态服务器绑定与路径回归
     ├── test-ui-interactions.mjs Chromium UI 交互回归
     ├── browser-ux.mjs        Chromium 多视口与 UX 检查
+    ├── browser-stress.mjs    触屏滚动、实时播放和大图集压力检查
     ├── check.mjs             全库回归校验
     ├── render-sheets.mjs    批量渲染图集
     ├── build.mjs            线上双文件包 + 单文件打包
@@ -131,14 +139,21 @@ export default defineEffect({
 - `Surface.polyline(points, width, color, alpha, additive, closed, soft)` 绘制开放或闭合折线。
 - `Surface.clearHeat()` 清空标量热度场并保留 RGBA 图层；多次 `emit()` 使用不同色带时，可用它隔离各层热度。
 - `EffectInstance.renderFrame(i)` 复用像素缓冲；要跨帧保留数据时用 `snapshot(i)`，它会返回独立的 RGBA 副本。
+- `renderFrameScaled(i, scale, target)` 默认返回独立的最近邻放大帧；连续导出时可传入等长的 `Uint8ClampedArray` 作为 `target`，下次写入会覆盖它。
 - `configure(partialParams)` 支持局部更新并保留其他参数；数值、颜色和下拉项会按 schema 归一化。
 
 ## 导出格式
 
-- **PNG 图集**:横向逐帧排列,一行一循环;文件名含尺寸与帧数
-- **当前帧**:单独导出某一帧
-- **JSON**:尺寸、帧数、帧率、循环、种子、全部参数,方便引擎侧对接
-- **批量导出**:一次导出当前分类下所有特效
+- **PNG 图集**：横向排列所有帧，多次重复也在同一行。导出和详情预览使用相同的自动取景；鼠标临时瞄准和预览背景不写入 PNG。
+- **当前帧**：以相同的取景和导出倍率保存所选帧。
+- **JSON**：保留原有尺寸、帧数、帧率和 `params` 等字段，`advanced` 记录包含缩放、量化、泛光在内的高级参数。使用相同版本的特效定义即可恢复：
+
+  ```js
+  const inst = createEffect(def, { ...meta.params, ...meta.advanced });
+  ```
+
+  `cycleFrames` 为一轮帧数，`frames` 为重复后的总帧数。PNG 图集的宽、高分别为 `frameWidth × scale × frames`、`frameHeight × scale`。
+- **批量导出**：依次导出当前筛选结果的图集。网页导出最长边为 16384px，总像素不超过 3200 万；核心 API 的单次放大帧或图集 RGBA 缓冲上限为 128 MiB。
 
 ## License
 

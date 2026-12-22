@@ -17,7 +17,18 @@
 - [x] **既有列表海报任务切片**：滚动期间暂停帧渲染；停滚后通过空闲队列逐帧选海报并补齐，不再由计时器同步批量渲染。精灵表移除重复试渲染，重帧立即降档；离开预热区后释放实例和浮点缓冲。
 - [x] **既有绘制与导出 API**：旋转椭圆、折线、独立快照、1x/2x/3x 放大结果逐像素比对。
 
-## 本轮已补证据
+## 基线复核（`ecd3a99` 之后）
+
+- [x] **参数和像素回归**：对 157 项各取默认配置及两组非默认的尺寸、种子、采样密度和后处理参数，共 471 组。逐帧还原 `params` + `advanced` 的 4390 帧 RGBA8 一致；按最近邻逐像素核对 7059 格含重复的图集。与 `ecd3a99` 比较，只有修正了尾迹方向的流星雨在这三组配置下发生画面变化。
+- [x] **专属参数和后处理步长**：基线离线页的数值框有 59 处 `stepMismatch`（52 个特效；9 个专属参数、49 个泛光、1 个抖动）。保留作者的默认值，改为允许相应精度的步长；全库默认值对齐和错误 schema 负例见 `tools/test-check.mjs`。
+- [x] **参数是否真正生效**：`npm run check:deep` 仍检查 2039 组边界配置，还逐项比较 1006 个专属字段的可见 RGBA8。所有字段在抽测取值中都产生了差异。端点等价的 8 个方向字段还测试了中间值；不把透明像素中不可见的 RGB 当成变化。这不保证任意相邻档位都可区分。
+- [x] **特效语义**：`tools/test-effect-motion.mjs` 校验流星尾迹与速度反向、从亮核向远端渐隐；能量炮弹关闭闪烁后仍有运动，固定进度时不再随机抖亮。`tools/test-heat-layers.mjs` 验证 `exp.114` 和 `exp.115` 在 `haze=0` 时跳过云雾计算且保留主体。
+- [x] **重复图集**：同步图集、异步导出及胶片均只渲染一个周期。`tools/test-sheet.mjs` 核对 `exp.116` 30 帧 × 8 次重复，30 次渲染生成 240 格，包含选帧、调参、切换和取消回归。异步导出复用一份放大缓冲，进度和取消按已写入格数处理。
+- [x] **渲染热点**：`tools/test-periodic-noise.mjs` 逐值比较小周期格点缓存和通用 `pfbm2`，`tools/test-bloom.mjs` 用旧滑窗顺序校验新泛光结果的 Float32 位模式。缓存按实例惰性创建，不共享跨种子的数值。
+- [x] **实际 PNG 取景和参数框**：离线页逐项导出，并在 Chromium 中逐帧拖动预览对照 PNG。默认 157 项共 2506 帧，RGBA8 差异 0，数值框步进冲突 0。`npm run test:browser` 固定回归 `shield.hex` 两个重复周期及当前帧 PNG 与预览的一致性。
+- [x] **交互**：真实键盘验证弹窗默认焦点下的 F/B 和方向键、按钮原生 Space、Esc 先收起视图设置、清空搜索无二次重建、关闭或切换中止三类图像导出。390px 触滚保持单次特效暂停位置；`tools/test-player.mjs` 另以 `muzzle.ion` 像素检查触摸轻点重播方向。列表自然静置、手动停止、减少动态仍保留原始末帧，包括透明帧。
+
+## 上一轮已补证据（至 `ecd3a99`）
 
 - [x] **当前全库常规检查**：当前源码 157 个特效通过 `check`；`misc` 分类的 deep 检查通过 316 组边界配置。该结果不等同于浏览器播放或逐项人工观感验收。
 - [x] **循环接缝回归**：独立循环回归通过 477 组；覆盖 `misc.clockwork`、`portal`、`windblade`、`gid139` 的端点 RGBA8、接缝邻域、乱序确定性与参数边界，`gid139` 还覆盖 flow 全部 0.01 步进。
@@ -28,15 +39,15 @@
 - [x] **单文件构建资源扫描接入**：`test-build.mjs` 已接入 `npm test`，对 `script[src]` 与非 `data:` 的 `link[href]` 做大小写不敏感、单双引号及无引号形式扫描，并覆盖注释、原始文本和内联字符串。它是受控构建检查，不是 sanitizer。
 - [x] **完整 Chromium 浏览器回归**：`npm run test:browser` 通过；157 个特效源码注册、320/390/768/1440px 无页面横溢、390px 卡片与弹窗画布触屏滚动、真实可聚焦序列的 Shift+Tab/Tab 绕行与外部重入、pointermove、自然 rest/手动停止/reduced-motion 原始末帧及恢复重锚均通过。旧 closed `details` 输入焦点陷阱已复现并修复。
 
-## 仍需验证
+## 历史验收与后续验证
 
 - [x] **桌面 Chromium 移动视口模拟（历史证据）**：旧列表调度在 390×844、4 倍 CPU 节流下完成 120 秒滚动、25 次折返；滚动/补图阶段无 50ms 长任务，停滚 2 秒后可见海报齐全。旧大图集 PNG 导出及超限前拒绝通过。详见 [历史复测记录](VISUAL-REVIEW.md)。
 - [ ] 全部效果的人工播放观感和非默认参数组合检查；自动播放审计覆盖默认配置的帧推进/像素可见性，不替代人工判断构图与节奏。
 - [x] **列表动效停止态**：本轮浏览器 UX 回归以原始精灵表末帧逐像素比对手动关闭与 `prefers-reduced-motion`；透明原始末帧允许明确空白，恢复从有效首帧重新锚定。
 - [x] **触屏列表缩略图峰值（历史证据）**：常规触屏缩略图由 64px 调至 48px，重特效再降至 32px；4 倍 CPU 节流、120 秒样本的列表队列峰值由基线 112.4ms 降至 49.3ms。桌面/无空闲回调路径及 8 组图集像素对照通过；当前列表停止态另由本轮浏览器 UX 回归覆盖。
-- [ ] 4 倍 CPU 节流的详情播放/大图集导出阶段仍观察到最高约 105ms 长任务；真实低端设备与 Worker 渲染仍需后续评估。
+- [ ] 4 倍 CPU 节流下，详情和大图集导出阶段仍有长任务。十个分类代表项的对照运行中，导出阶段峰值由 105ms 降到 85ms；这不是所有场景的耗时上限。详见 [性能复测](VISUAL-REVIEW.md)。
 - [x] **完整 `npm run test:browser`**：真实浏览器交互与 browser UX 子集均通过；细节见上方。
-- [x] **当前 157 个特效的 all-playback / 压力测试**：修复四个实测高耗时特效的首帧 32px 降档提示后，`node tools/browser-stress.mjs --duration 15000 --all-playback` 以退出码 0 通过；157/157 项均推进且观察到全部定义帧，无浏览器异常；列表滚动/补图长任务 0、`_poster` 峰值 31.8ms、`_pumpStep` 31.9ms、停滚可见海报缺失 0；成功 UI PNG 为 32×16，分帧大图集像素差 0、取消后无残留。报告：`/tmp/opencode/effectlab-stress-XblHUu/report.json`。
+- [x] **上一轮 157 个特效的 all-playback / 压力测试**：修复四个实测高耗时特效的首帧 32px 降档提示后，`node tools/browser-stress.mjs --duration 15000 --all-playback` 以退出码 0 通过；157/157 项均推进且观察到全部定义帧，无浏览器异常；列表滚动/补图长任务 0、`_poster` 峰值 31.8ms、`_pumpStep` 31.9ms、停滚可见海报缺失 0；成功 UI PNG 为 32×16，另测小图集像素差 0、取消后无残留。报告：`/tmp/opencode/effectlab-stress-XblHUu/report.json`。
 - [x] **CI 结果**：提交 `c74def2` 的 GitHub Actions Check 通过；`npm ci`、`npm test`、`check:deep`、构建、真实浏览器回归和提交产物一致性检查均通过。此前提交曾暴露 Chromium profile 清理竞态与启动端点时序问题，已分别加入有限清理重试、自动调试端口和有界诊断等待。
 - [ ] **真实低端移动设备、GPU 峰值和 Worker 渲染**：已执行 `adb devices -l`，当前无连接设备；真机长时间滚动/播放、大尺寸导出内存、GPU 峰值和 Worker 渲染仍未完成。
 
@@ -45,9 +56,11 @@
 ```sh
 npm test                         # 含 test-build 受控构建检查
 npm run check                    # 当前 157 个特效
-node tools/check.mjs misc --deep # misc deep：316 组
+npm run check:deep               # 2039 组边界、1006 个专属字段
 node tools/test-effect-loops.mjs # 循环回归：477 组
 npm run build
-npm run test:browser  # Chromium 交互与 UX 回归通过
+# 另开终端执行 node server.mjs 5199，供下列浏览器检查访问
+npm run test:browser
+node tools/browser-stress.mjs --duration 15000 --all-playback --url http://127.0.0.1:5199/
 git diff --check
 ```

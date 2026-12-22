@@ -313,6 +313,8 @@ try {
   const dialog = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(output, 'mobile-player.png'), Buffer.from(dialog.data, 'base64'));
   // 真正调用应用导出模块，检查大图集下载与超限前置拒绝。
+  const largeParams = { size: 256, frames: 30, scale: 2 };
+  const largeDownloadStart = downloads.length;
   const exported = await evaluate(`(async () => {
     const { createEffect } = await import('/src/core/index.js');
     const { default: def } = await import('/src/effects/light/prism.js');
@@ -325,6 +327,7 @@ try {
     const expectedPixels = expectedCanvas.getContext('2d').getImageData(0,0,expected.w,expected.h).data;
     const canvas = await renderSheetCanvas(small);
     const actual = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    const pixelDiffSample = { size:small.w, frames:small.total, scale:small.adv.scale };
     let pixelDiff = 0;
     for (let i=0;i<actual.length;i++) if (actual[i]!==expectedPixels[i]) pixelDiff++;
     expectedCanvas.width=expectedCanvas.height=0;
@@ -334,7 +337,7 @@ try {
     try { await renderSheetCanvas(cancelled, { signal:controller.signal, onProgress(n) { cancelledFrames=n; if(n===2) controller.abort(); } }); }
     catch(e) { cancelName=e.name; }
     const atCancel = cancelledFrames; await new Promise(r=>setTimeout(r,100));
-    const inst = createEffect(def, { size:256, frames:30, scale:2 }, { fit:false });
+    const inst = createEffect(def, ${JSON.stringify(largeParams)}, { fit:false });
     let ticks=0, maxTickGap=0, lastTick=performance.now();
     const timer=setInterval(()=>{const now=performance.now();maxTickGap=Math.max(maxTickGap,now-lastTick);lastTick=now;ticks++},20);
     const start = performance.now();
@@ -343,18 +346,73 @@ try {
     clearInterval(timer);
     const large = createEffect(def, { size:256, frames:30, scale:8, repeat:8 }, { fit:false });
     let rendered = false, rejected = false;
-    large.renderSheet = () => { rendered = true; throw Error('不应分配超限图集'); };
+    large.renderFrameScaled = large.renderSheet = () => { rendered = true; throw Error('不应分配超限图集'); };
     try { await exportSheet(large); } catch (e) { rejected = e.message.includes('图集过大'); }
-    return { ...result, ms: +ms.toFixed(1), heartbeatTicks:ticks, maxTickGap:+maxTickGap.toFixed(1), pixelDiff, cancelName, cancelledFrames, progressAfterCancel:cancelledFrames-atCancel, rejectedBeforeRender: rejected && !rendered };
+    return { ...result, ms: +ms.toFixed(1), heartbeatTicks:ticks, maxTickGap:+maxTickGap.toFixed(1), pixelDiff, pixelDiffSample,
+      cancelName, cancelledFrames, progressAfterCancel:cancelledFrames-atCancel, rejectedBeforeRender: rejected && !rendered };
   })()`);
   await delay(1500);
-  const files = fs.readdirSync(output).filter((name) => name.endsWith('.png') && !name.startsWith('mobile-'));
-  const pngs = files.map((name) => {
-    const buffer = fs.readFileSync(path.join(output, name));
-    return { name, signature: buffer.subarray(0, 8).toString('hex'), width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20), bytes: buffer.length };
-  });
   await send('HeapProfiler.collectGarbage');
   await takeSample('after-export-gc');
+
+  // 性能采样结束后才回传落盘 PNG；只认本次 exportSheet 对应的 completed 事件。
+  for (let i = 0; i < 100 && downloads.length === largeDownloadStart; i++) await delay(100);
+  assert.equal(downloads.length, largeDownloadStart + 1, '大图集导出必须收到恰好一个 completed 下载事件');
+  const largeDownload = downloads.at(-1);
+  assert.equal(largeDownload.name, exported.name, '大图集下载文件名必须与导出结果一致');
+  const largePath = largeDownload.filePath || path.join(output, largeDownload.name);
+  const files = fs.readdirSync(output).filter((name) => name.endsWith('.png') && !name.startsWith('mobile-'));
+  let largePNG;
+  const pngs = files.map((name) => {
+    const file = path.join(output, name);
+    const buffer = fs.readFileSync(file);
+    if (file === largePath) largePNG = buffer;
+    return { name, signature: buffer.subarray(0, 8).toString('hex'), width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20), bytes: buffer.length };
+  });
+  assert.ok(largePNG, '大图集 completed 下载事件对应的 PNG 文件必须已落盘');
+  assert.equal(largePNG.length, exported.bytes, '落盘大图集字节数必须与导出 Blob 一致');
+  assert.equal(largePNG.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.deepEqual([largePNG.readUInt32BE(16), largePNG.readUInt32BE(20)], [15360, 512], '解码前检查大图集尺寸');
+  const largePixels = await evaluate(`(async () => {
+    const { createEffect } = await import('/src/core/index.js');
+    const { default: def } = await import('/src/effects/light/prism.js');
+    const params = ${JSON.stringify(largeParams)};
+    const ref = createEffect(def, params, { fit:false });
+    const { w, h } = ref, { scale } = params;
+    const fw = w * scale, fh = h * scale;
+    const binary = atob('${largePNG.toString('base64')}');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    // 除解码位图外只保留单帧画布。原尺寸快照先经过 Canvas 预乘/反预乘，再独立做最近邻取样。
+    const source = new OffscreenCanvas(w, h), frame = new OffscreenCanvas(fw, fh);
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(new Blob([bytes], { type:'image/png' }));
+      const src = source.getContext('2d', { willReadFrequently:true });
+      const dst = frame.getContext('2d', { willReadFrequently:true });
+      let largePixelDiff = 0, largeFramesCompared = 0, largePixelsCompared = 0;
+      for (let i = 0; i < ref.total; i++) {
+        src.putImageData(new ImageData(ref.snapshot(i).data, w, h), 0, 0);
+        dst.clearRect(0, 0, fw, fh);
+        dst.drawImage(bitmap, i * fw, 0, fw, fh, 0, 0, fw, fh);
+        const expected = new Uint32Array(src.getImageData(0, 0, w, h).data.buffer);
+        const actual = new Uint32Array(dst.getImageData(0, 0, fw, fh).data.buffer);
+        for (let y = 0; y < fh; y++) {
+          const row = Math.floor(y / scale) * w;
+          for (let x = 0; x < fw; x++) {
+            if (actual[y * fw + x] !== expected[row + Math.floor(x / scale)]) largePixelDiff++;
+          }
+        }
+        largeFramesCompared++;
+        largePixelsCompared += actual.length;
+      }
+      return { largeWidth:bitmap.width, largeHeight:bitmap.height, largeFramesCompared, largePixelsCompared, largePixelDiff };
+    } finally {
+      bitmap?.close();
+      source.width = source.height = frame.width = frame.height = 0;
+    }
+  })()`);
+  Object.assign(exported, largePixels);
   const report = { emulation: { width:390, height:844, cpuSlowdown:4, duration }, samples, livePlayback, uiCancel, uiDownload: uiDownloadEvidence, exported, downloads, pngs, errors, output };
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ output, exported, pngs, errors }, null, 2));
@@ -366,6 +424,9 @@ try {
   assert.ok(samples.at(-1).instances <= 40, '滚动结束后远离视口的特效实例应释放');
   assert.ok(exported.rejectedBeforeRender);
   assert.equal(exported.pixelDiff, 0, '异步图集须与同步图集逐像素一致');
+  assert.deepEqual([exported.largeWidth, exported.largeHeight, exported.largeFramesCompared], [15360, 512, 30], '落盘大图集必须解码并核对全部 30 帧');
+  assert.equal(exported.largePixelsCompared, 15360 * 512, '落盘大图集必须覆盖每个像素');
+  assert.equal(exported.largePixelDiff, 0, '落盘大图集须与独立快照最近邻放大后的 RGBA 逐像素一致');
   assert.equal(exported.cancelName, 'AbortError');
   assert.equal(exported.progressAfterCancel, 0, '取消后不得遗留帧任务');
   assert.ok(exported.heartbeatTicks >= 10, '导出期间 UI 心跳定时器应持续运行');

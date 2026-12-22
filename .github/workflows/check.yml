@@ -3,6 +3,7 @@ name: Check
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -50,5 +51,44 @@ jobs:
           fi
 
           npm run test:browser
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            CHROMIUM=google-chrome node tools/browser-stress.mjs --duration 15000 --all-playback --url http://127.0.0.1:5199/
+          fi
       - name: Verify committed build artifacts
         run: git diff --exit-code -- dist/app.js dist/lab.css effect-lab.html
+      - name: Log browser stress results
+        if: always() && github.event_name == 'workflow_dispatch'
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const log = data => console.log(JSON.stringify(data));
+          const tasks = ms => ({ longTasks: ms.length, peakMs: Math.max(0, ...ms) });
+          for (const dir of fs.globSync('/tmp/opencode/effectlab-stress-*')) {
+            const read = file => fs.existsSync(`${dir}/${file}`) && JSON.parse(fs.readFileSync(`${dir}/${file}`, 'utf8'));
+            const list = read('list.json');
+            if (list) log({ stage: 'list', rows: list.rows, ...tasks(list.longTasks), missingVisiblePosters: list.missingVisiblePosters,
+              uiTaskMaxMs: Object.fromEntries(Object.entries(list.uiTaskCosts).map(([name, cost]) => [name, cost.max])) });
+            const playback = read('playback.json');
+            if (playback) log({ audited: playback.length, advanced: playback.filter(p => p.advanced).length,
+              allFramesObserved: playback.filter(p => p.observed === p.frames).length,
+              missedFrames: playback.filter(p => p.observed < p.frames).map(p => `${p.id} ${p.observed}/${p.frames}`) });
+            const report = read('report.json');
+            if (!report) continue;
+            let previous = 0;
+            for (const { stage, longTasks } of report.samples) {
+              log({ stage, ...tasks(longTasks.slice(previous)) });
+              previous = longTasks.length;
+            }
+            log({ downloads: report.pngs, largePixelDiff: report.exported.largePixelDiff, errors: report.errors });
+          }
+          NODE
+      - name: Upload browser stress reports
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-stress
+          retention-days: 3
+          path: |
+            /tmp/opencode/effectlab-stress-*/report.json
+            /tmp/opencode/effectlab-stress-*/list.json
+            /tmp/opencode/effectlab-stress-*/playback.json

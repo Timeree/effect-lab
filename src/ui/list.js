@@ -36,6 +36,33 @@ function coverage(data) {
   return s;
 }
 
+// 只有真正离屏或失去播放名额才重播。弹窗暂停也会清空 picked，但要保留当前帧。
+function leavePlayback(r) {
+  if (!r.picked || !r.sheet) return;
+  r.frameAt = 0;
+  r.holdUntil = 0;
+  r.restartOnEntry = true;
+}
+
+// 只重置海报状态，不碰画布；补图仍由停滚后的空闲队列负责。
+function resetPoster(r) {
+  r.poster = false;
+  r.posterProbe = null;
+  r.posterFrame = undefined;
+  r.lastFrameEmpty = false;
+}
+
+function isSlowThumb(r) {
+  return r.slow || SLOW_THUMB_IDS.has(r.def.id);
+}
+
+function posterOrder(a, b) {
+  // 同级先用普通卡预热渲染路径；可见重卡的首帧仍排在预热区和所有候选之前。
+  return Number(b.anim) - Number(a.anim)
+    || Number(isSlowThumb(a)) - Number(isSlowThumb(b))
+    || a.top - b.top;
+}
+
 export class EffectList {
   /**
    * @param root 网格容器
@@ -101,6 +128,8 @@ export class EffectList {
           const r = e.target._row;
           if (!r) continue;
           r.anim = e.isIntersecting;
+          // 滚动中可能在两次 _pick 之间就离屏又返回。
+          if (!r.anim) leavePlayback(r);
           // 直接复用回调里的数据，避免再触发一次布局
           r.ratio = e.intersectionRatio || 0;
           r.top = e.boundingClientRect ? e.boundingClientRect.top : 0;
@@ -183,9 +212,9 @@ export class EffectList {
         frame: 0,
         visible: false, anim: false, ratio: 0, top: 0,
         slow: false, cost: 0,
-        frameCov: null, steps0: null, posterFrame: undefined,
+        frameCov: null, steps0: null, posterFrame: undefined, lastFrameEmpty: false,
         holdAt: undefined, playRate: 0, playTotal: 0, playFrom: 0, rest: 0,
-        frameAt: 0, holdUntil: 0, lo0: 0, needRebuild: false, rebuilding: false,
+        frameAt: 0, holdUntil: 0, lo0: 0, restartOnEntry: false, needRebuild: false, rebuilding: false,
       };
       el._row = r;
       this.rows.push(r);
@@ -219,6 +248,7 @@ export class EffectList {
         r.frame = 0;
         r.frameAt = 0;
         r.holdUntil = 0;
+        r.restartOnEntry = false;
       }
       // The canvas already owns its poster pixels. Drop the per-effect Surface
       // and typed arrays outside the warm intersection region; they are rebuilt
@@ -227,7 +257,9 @@ export class EffectList {
         r.inst = null;
         r.image = null;
         r.buf = null;
-        r.posterProbe = null;
+        // 只有探测被中断、尚无内容的动态海报需要重试。
+        if (this.motion && !this.reduceMotion && r.posterProbe?.bestCoverage === 0) resetPoster(r);
+        else r.posterProbe = null;
         r.steps = null;
         r.steps0 = null;
         r.frameCov = null;
@@ -238,7 +270,7 @@ export class EffectList {
   /** 确保实例与画布尺寸就绪（不改动画布已有像素） */
   _ensure(r) {
     if (r.inst) return true;
-    if (!r.slow && SLOW_THUMB_IDS.has(r.def.id)) r.slow = true;
+    r.slow = isSlowThumb(r);
     const size = r.slow ? this.slowThumb : this.thumb;
     r.inst = createEffect(r.def, { ...this.getParams(r.def.id), size }, { fit: false });
     r.size = size;
@@ -280,6 +312,7 @@ export class EffectList {
     const t0 = performance.now();
     const fr = inst.renderFrame(f);
     const c = coverage(fr.data);
+    if (f === inst.frames - 1) r.lastFrameEmpty = c === 0;
     if (c > probe.bestCoverage) {
       probe.bestCoverage = c;
       r.image.data.set(fr.data);
@@ -369,6 +402,7 @@ export class EffectList {
       r.sheet.getContext('2d').putImageData(r.buf, 0, 0);
       r.buf = null;
       r.steps = null;
+      r.posterProbe = null; // 播放接管画布，落选后也不能再贴旧候选。
       this._finishSheet(r);
       // 从起手帧开始播，不要从停帧起播（否则一上来就是结尾画面，像闪一下）
       r.frame = r.lo0;
@@ -398,6 +432,7 @@ export class EffectList {
     // 单次特效自然播完后停在播放范围的真正末帧；透明尾帧也允许，
     // 不能用覆盖度阈值回退到中途代表帧，造成停顿时像卡住了一半。
     r.holdAt = total - 1;
+    r.lastFrameEmpty = cov?.[r.holdAt] === 0;
     // 单次特效播完后静置一会儿再重播：默认 hold 是 0，直接接下一轮就成了鬼畜闪烁
     r.rest = r.inst.loop ? 0 : Math.max(r.inst.hold || 0, SINGLE_HOLD);
     r.frameCov = null;
@@ -440,8 +475,7 @@ export class EffectList {
     if (!r.sheet) {
       // No old sheet can keep the thumbnail visible; rerender its poster at
       // the lower resolution before building animation frames.
-      r.poster = false;
-      r.posterProbe = null;
+      resetPoster(r);
     }
     // 保留旧表直到新表建好，避免降级瞬间画布变白
     r.inst = null;      // 下次 _ensure 会按低分辨率档重建实例
@@ -471,9 +505,7 @@ export class EffectList {
     r.frameCov = null;
     r.sheetDone = 0;
     r.sheetTotal = 0;
-    r.poster = false;
-    r.posterProbe = null;
-    r.posterFrame = undefined;
+    resetPoster(r);
     r.holdAt = undefined;
     r.playRate = 0;
     r.playTotal = 0;
@@ -481,6 +513,7 @@ export class EffectList {
     r.rest = 0;
     r.frameAt = 0;
     r.holdUntil = 0;
+    r.restartOnEntry = false;
     r.lo0 = 0;
     r.needRebuild = false;
     r.rebuilding = false;
@@ -540,22 +573,25 @@ export class EffectList {
     for (const r of this.rows) {
       r.frameAt = 0;
       r.holdUntil = 0;
+      r.restartOnEntry = false;
       if (r.sheet && !r.rebuilding && r.sheetDone >= r.sheetTotal) {
         r.frame = r.sheetTotal - 1;
         this._blit(r);
         continue;
       }
 
-      r.poster = false;
-      r.posterProbe = null;
-      r.posterFrame = undefined;
+      resetPoster(r);
       r.ctx.clearRect(0, 0, r.canvas.width, r.canvas.height);
     }
   }
 
   _restartRows() {
     for (const r of this.rows) {
-      if (!r.sheet || r.rebuilding || r.sheetDone < r.sheetTotal) continue;
+      if (!r.sheet || r.rebuilding || r.sheetDone < r.sheetTotal) {
+        // 静止时必须保留原始末帧。仅在恢复动态后，才为无表的透明末帧补海报。
+        if (r.lastFrameEmpty) resetPoster(r);
+        continue;
+      }
       r.frame = r.lo0;
       r.frameAt = 0;
       r.holdUntil = 0;
@@ -575,7 +611,7 @@ export class EffectList {
     // 这里要读 getBoundingClientRect，不能对所有行都读（会连续触发布局）。
     // 只对"屏幕内"的卡读；若观察器回调偶尔漏标，用与中间带 260px 的容差兜底。
     for (const r of this.rows) {
-      if (!r.anim) { r.picked = false; continue; }
+      if (!r.anim) continue;
       const b = r.el.getBoundingClientRect();
       cand.push({ r, d: Math.abs(b.top + b.height * 0.5 - mid) - (r.picked ? 70 : 0) });
     }
@@ -586,7 +622,10 @@ export class EffectList {
     let changed = false;
     for (const r of this.rows) {
       const on = keep.has(r);
-      if (on !== r.picked) changed = true;
+      if (on !== r.picked) {
+        changed = true;
+        if (!on) leavePlayback(r);
+      }
       r.picked = on;
     }
     this.vis = this.rows.filter((r) => r.picked);
@@ -674,28 +713,18 @@ export class EffectList {
     }
     this.dirty = false;
 
-    // 1) 屏幕内先补首张海报，再逐帧改善候选（同级按卡片纵向位置排序）。
-    const near = [];
-    for (const r of this.rows) if (r.anim && (!r.poster || r.posterProbe)) near.push(r);
-    if (near.length > 1) near.sort((a, b) => Number(a.poster) - Number(b.poster) || a.top - b.top);
-    for (const r of near) {
-      if (this._poster(r)) {
-        // Limit poster probing to one effect frame per idle callback.
-        this._pump();
-        return;
-      }
-    }
-    // 2) 停滚后补预热区海报，降低下一次滚入视口时的空白等待。
+    // 1) 每张卡先补一帧，屏幕内优先于预热区。
+    const first = [], probes = [];
     for (const r of this.rows) {
-      if (r.anim || !r.visible || (r.poster && !r.posterProbe)) continue;
-      if (this._poster(r)) {
-        this._pump();
-        return;
-      }
+      if (!r.anim && !r.visible) continue;
+      if (!r.poster) first.push(r);
+      else if (r.posterProbe && !r.picked) probes.push(r);
+    }
+    for (const r of first.sort(posterOrder)) {
+      if (this._poster(r)) return this._pump();
     }
 
-    // 3) 只给入选的少量卡片补精灵表，屏幕外的卡绝不参与运算；
-    //    滚动中整个 pump 都已让路。
+    // 2) 入选卡直接建表，避免 24ms 定时器路径先等完每张卡的所有候选。
     if (this.motion && !this.reduceMotion && this.vis.length) {
       const n = this.vis.length;
       const start = this.buildCursor % n;
@@ -717,6 +746,11 @@ export class EffectList {
         }
       }
       this.buildCursor = 0;
+    }
+
+    // 3) 未入选和预热区的卡仍逐帧寻找覆盖度更高的海报。
+    for (const r of probes.sort(posterOrder)) {
+      if (this._poster(r)) return this._pump();
     }
   }
 
@@ -758,8 +792,16 @@ export class EffectList {
       const rate = r.playRate || r.inst.fps;
       const stepMs = 1000 / rate;
 
-      // 刚入选/刚建好表的卡没有时间锚点，先对一次钟再从首帧开始
-      if (!r.frameAt) { r.frameAt = nowMs; continue; }
+      // 重选可能发生在滚动中，延迟到第一个允许绘制的 tick 再贴有效首帧。
+      if (!r.frameAt) {
+        r.frameAt = nowMs;
+        if (r.restartOnEntry) {
+          r.restartOnEntry = false;
+          r.frame = r.lo0;
+          this._blit(r);
+        }
+        continue;
+      }
 
       // 静置中：等到时间再从首帧开始下一轮
       if (r.holdUntil > nowMs) continue;

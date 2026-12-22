@@ -9,7 +9,7 @@ export default defineEffect({
     { key: 'color', label: '能量色', type: 'color' },
     { key: 'core', label: '闪光色', type: 'color' },
     { key: 'count', label: '碎光数量', type: 'int', min: 8, max: 32, step: 1 },
-    { key: 'radius', label: '坍缩半径', type: 'range', min: 0.4, max: 1, step: 0.05 },
+    { key: 'radius', label: '坍缩半径', type: 'range', min: 0.4, max: 1, step: 0.01 },
     { key: 'compression', label: '压缩曲线', type: 'range', min: 1, max: 4, step: 0.1 },
   ],
   post: { levels: 9, dither: 0.5, bloom: 0.3 },

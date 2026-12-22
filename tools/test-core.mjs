@@ -102,6 +102,59 @@ for (const scale of [1, 2, 3]) {
   assert.deepEqual(inst.renderSheet(scale), referenceSheet(inst, scale), `图集 ${scale}x 最近邻放大必须逐像素一致`);
 }
 
+const renderedFrames = [];
+const repeated = createEffect(defineEffect({
+  id: 'test.repeat', name: '重复图集回归', category: 'misc', bleed: true, aspect: [3, 2],
+  render(c) { renderedFrames.push(c.frame); c.s.disc(c.t - 0.5, 0, 0.3, '#9abcef', 0.7); },
+}), { size: 24, frames: 5, repeat: 3, scale: 2 });
+const repeatedSheet = repeated.renderSheet();
+assert.deepEqual(renderedFrames, [0, 1, 2, 3, 4], '重复图集只应按顺序渲染一个周期');
+assert.deepEqual(repeatedSheet, referenceSheet(repeated, 2), '非方形图集的所有重复周期应逐像素一致');
+
+const frameBytes = repeated.w * repeated.h * 4;
+for (let scale = 1; scale <= 8; scale++) {
+  const target = new Uint8ClampedArray(frameBytes * scale * scale);
+  for (const frame of [0, 4]) {
+    const scaled = repeated.renderFrameScaled(frame, scale, target);
+    assert.ok(scaled.data === target, '单帧缩放必须复用传入的目标缓冲');
+    assert.deepEqual(scaled, referenceScale(repeated.snapshot(frame), scale), `复用 ${scale}x 缓冲时必须完整覆盖上一帧`);
+  }
+}
+const owned = repeated.renderFrameScaled(0);
+repeated.renderFrameScaled(4);
+assert.deepEqual(owned, referenceScale(repeated.snapshot(0), 2), '未传 target 时缩放帧应独立持有像素');
+for (const [scale, k] of [[-1, 1], [1.49, 1], [1.5, 2]]) {
+  assert.deepEqual(inst.renderFrameScaled(3, scale), referenceScale(saved, k), '保留四舍五入且至少放大 1 倍的规则');
+}
+const beforeInvalidTarget = renderedFrames.length;
+assert.throws(() => repeated.renderFrameScaled(0, 1, new Uint8Array(frameBytes)), { name: 'TypeError', message: /Uint8ClampedArray/ });
+for (const length of [frameBytes - 1, frameBytes + 1]) {
+  assert.throws(() => repeated.renderFrameScaled(0, 1, new Uint8ClampedArray(length)),
+    { name: 'RangeError', message: new RegExp(`target.*${frameBytes}`) });
+}
+assert.throws(() => repeated.renderFrameScaled(0, 1, repeated.out.data.subarray()), /target.*内部/, '不得别名复用内部输出缓冲');
+assert.equal(renderedFrames.length, beforeInvalidTarget, '目标缓冲不合法时不得渲染');
+
+const mixed = createEffect(def, {
+  color: '#ed7231', count: 6, style: 'b', seed: 75, size: 32, zoom: 1.25, frames: 5, speed: 1.375,
+  repeat: 3, loop: false, scale: 2, levels: 6, alphaLevels: 4, dither: 0.38, bloom: 0.18,
+});
+const metadata = mixed.toJSON();
+assert.notEqual(metadata.params, mixed.p);
+assert.notEqual(metadata.advanced, mixed.adv);
+const json = JSON.parse(JSON.stringify(metadata));
+assert.deepEqual(json.params, mixed.p);
+assert.deepEqual(json.advanced, mixed.adv, '元数据应完整保存高级参数快照');
+assert.equal(json.frames, mixed.total);
+assert.equal(json.cycleFrames, mixed.frames);
+const restored = createEffect(def, { ...json.params, ...json.advanced });
+assert.equal(restored.fps, mixed.fps, '应从高级参数重建精确帧率');
+assert.equal(restored.total, mixed.total);
+for (let i = 0; i < mixed.total; i++) {
+  assert.deepEqual(restored.snapshot(i), mixed.snapshot(i), `元数据重建的第 ${i} 帧尺寸及像素必须一致`);
+  assert.equal(restored.ctx.time, mixed.ctx.time, `元数据重建的第 ${i} 帧时间必须一致`);
+}
+
 const bloomInput = (surface) => {
   for (let y = 0; y < surface.h; y++) for (let x = 0; x < surface.w; x++) {
     surface.addPx(x, y, (x + 1) / surface.w, (y + 1) / surface.h, 0.25, 1);
@@ -142,10 +195,44 @@ const noAutoFit = createEffect(fitDef, { size: 64, radius: 0.4 }, { fit: false }
 noAutoFit.configure({ radius: 1.4, size: 96 });
 assert.equal(noAutoFit.fit, 1, 'fit:false 在 configure 后仍应禁止自动取景探针');
 
+let failProbe = false;
+const aimDef = defineEffect({
+  id: 'test.fit-aim', name: '交互取景回归', category: 'misc',
+  render(c) {
+    if (failProbe) {
+      assert.equal(c.inst.aim.active, false);
+      c.aim.x = 99;
+      throw new Error('探针中断');
+    }
+    c.s.disc(...c.point(), 1.2, '#ffffff', 1, 0);
+  },
+});
+const aiming = createEffect(aimDef);
+const staticFit = aiming.fit, aim = aiming.aim;
+assert.ok(staticFit > 1 && staticFit < 2);
+const pointer = { active: true, x: 0.8, y: 0.1, angle: 0.2 };
+Object.assign(aim, pointer);
+aiming.configure({ seed: 2 }); // 圆盘与种子无关，换种子让互动中的实例先填充新缓存项
+const staticInstance = createEffect(aimDef, { seed: 2 });
+assert.equal(staticInstance.fit, staticFit, '交互中的 configure 不得污染全局静态取景缓存');
+assert.equal(aiming.fit, staticFit, '取景应忽略鼠标位置');
+assert.equal(aiming.aim, aim);
+assert.equal(aiming.ctx.aim, aim);
+assert.deepEqual(aim, pointer);
+assert.notDeepEqual(aiming.snapshot(0).data, staticInstance.snapshot(0).data, '实际渲染仍应响应鼠标');
+failProbe = true;
+assert.throws(() => aiming.configure({ seed: 3 }), /探针中断/);
+assert.equal(aiming.aim, aim);
+assert.equal(aiming.ctx.aim, aim);
+assert.deepEqual(aim, pointer, '探针异常也不得污染交互状态');
+failProbe = false;
+aiming.configure({ seed: 3 });
+assert.equal(aiming.fit, staticFit, '探针异常后应可重新量测');
+
 let oversizedSheetRenderCalls = 0;
 const oversizedSheetDef = defineEffect({
   id: 'test.sheet-budget', name: '图集内存预算回归', category: 'misc', loop: true, bleed: true,
-  params: {}, schema: [], render() { oversizedSheetRenderCalls++; },
+  params: {}, schema: [], render() { oversizedSheetRenderCalls++; throw new Error('超限时不应开始渲染'); },
 });
 const oversizedSheet = createEffect(oversizedSheetDef, { size: 256, frames: 30, repeat: 8, scale: 8 }, { fit: false });
 assert.throws(
@@ -157,6 +244,16 @@ assert.throws(
   '最大合法图集应在分配之前以尺寸和字节数超出 128 MiB 预算的错误失败',
 );
 assert.equal(oversizedSheetRenderCalls, 0, '超预算图集必须在渲染任何帧之前失败');
+for (const scale of [NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER]) {
+  assert.throws(() => oversizedSheet.renderFrameScaled(0, scale), RangeError, `单帧必须预先拒绝 ${scale} 倍放大`);
+  assert.throws(() => oversizedSheet.renderSheet(scale), RangeError, `图集必须预先拒绝 ${scale} 倍放大`);
+}
+for (const target of [undefined, new Uint8ClampedArray(0)]) {
+  assert.throws(() => oversizedSheet.renderFrameScaled(0, 23, target),
+    { name: 'RangeError', message: /5888×5888.*138674176 bytes.*134217728 bytes/ },
+    '显式放大的单帧必须在分配或检查目标缓冲前校验 128 MiB 预算');
+}
+assert.equal(oversizedSheetRenderCalls, 0, '非法或超限缩放必须在渲染前失败');
 
 assert.equal(fbm2(0.3, 0.7, 0), 0.5);
 assert.equal(pfbm2(0.3, 0.7, 3, 0), 0.5);

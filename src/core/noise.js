@@ -62,6 +62,41 @@ export function pfbm2(x, y, period, octaves = 3, seed = 0, gain = 0.5) {
   return sum / norm;
 }
 
+// 右边和下边各复制一列/行，采样时只需包裹左上格点。保留 hash2 的双精度值。
+function periodicGrid(period, seed) {
+  const stride = period + 1, grid = new Float64Array(stride * stride);
+  for (let y = 0; y < period; y++) {
+    const row = y * stride;
+    for (let x = 0; x < period; x++) grid[row + x] = hash2(x, y, seed);
+    grid[row + period] = grid[row];
+  }
+  grid.copyWithin(period * stride, 0, stride);
+  return grid;
+}
+
+// 格点已限于 32 位整数，周期至多 16，非整数商距整数至少 1/16，向下取整不会跨界。
+function gridCoord(v, period) {
+  const mask = period - 1;
+  return (period & mask) === 0 ? v & mask : v - Math.floor(v / period) * period;
+}
+
+function cachedPfbm2(x, y, period, octaves, seed, layers) {
+  let amp = 0.5, sum = 0, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    if (!layers[i]) layers[i] = periodicGrid(period, seed + i * 101);
+    const grid = layers[i], stride = period + 1;
+    const x0 = Math.floor(x), y0 = Math.floor(y);
+    const fx = fade(x - x0), fy = fade(y - y0);
+    const k = gridCoord(x0, period) + gridCoord(y0, period) * stride;
+    const a = grid[k], b = grid[k + 1], c = grid[k + stride], d = grid[k + stride + 1];
+    const ab = a + (b - a) * fx, cd = c + (d - c) * fx;
+    sum += amp * (ab + (cd - ab) * fy);
+    norm += amp;
+    x *= 2; y *= 2; period *= 2; amp *= 0.5;
+  }
+  return sum / norm;
+}
+
 /** 脊状噪声，返回 [0,1]，值越大越接近"亮线"；octaves 规范到 0..16，0 层返回 0.5。 */
 export function ridged2(x, y, octaves = 3, seed = 0) {
   octaves = octaveCount(octaves, 3);
@@ -108,13 +143,25 @@ export function worley2(x, y, seed = 0, period = 0, out = [0, 0]) {
 
 /** 绑定种子的噪声工具集，特效里直接用 c.noise */
 export function makeNoise(seed) {
+  let grids;
   return {
     seed,
     n2: (x, y) => noise2(x, y, seed),
     n3: (x, y, z) => noise3(x, y, z, seed),
     fbm2: (x, y, oct = 4) => fbm2(x, y, oct, seed),
     fbm3: (x, y, z, oct = 4) => fbm3(x, y, z, oct, seed),
-    pfbm2: (x, y, period, oct = 3) => pfbm2(x, y, period, oct, seed),
+    pfbm2: (x, y, period, oct = 3) => {
+      // 每实例仅按需缓存三个周期、各最多三层（含边界共 744 个 Float64）。
+      // 最高层坐标乘 4 后仍在有符号 32 位内，其余输入沿用通用路径。
+      if ((period === 2 || period === 3 || period === 4) && (oct === 2 || oct === 3)
+          && Number.isSafeInteger(seed) && typeof x === 'number' && typeof y === 'number'
+          && Math.abs(x) < 2 ** 29 && Math.abs(y) < 2 ** 29) {
+        if (!grids) grids = [];
+        if (!grids[period]) grids[period] = [];
+        return cachedPfbm2(x, y, period, oct, seed, grids[period]);
+      }
+      return pfbm2(x, y, period, oct, seed);
+    },
     ridged: (x, y, oct = 3) => ridged2(x, y, oct, seed),
     worley: (x, y, period = 0) => worley2(x, y, seed, period),
   };

@@ -165,7 +165,10 @@ function visibleEffects() {
   return state.sort === 'name' ? [...items].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')) : items;
 }
 
+let searchTimer = 0;
 function renderList() {
+  clearTimeout(searchTimer);
+  searchTimer = 0;
   const items = visibleEffects();
   list.setItems(items);
   el.count.textContent = items.length === effects.length ? `${effects.length} 特效` : `${items.length} / ${effects.length}`;
@@ -201,44 +204,45 @@ function toggleFav(id) {
 
 // ---------- 弹窗 ----------
 let sheetExportTask = null;
+let frameExportTask = null;
 let batchExportTask = null;
 const exportSheetButton = $('#btn-export');
+const exportFrameButton = $('#btn-export-frame');
 const exportAllButton = $('#btn-export-all');
 function cancelSheetExport() {
   if (!sheetExportTask) return false;
   const task = sheetExportTask;
   sheetExportTask = null;
-  task.controller.abort();
+  task.abort();
   exportSheetButton.querySelector('span').textContent = '导出图集';
-  toast('正在取消图集导出…', 1800);
   return true;
+}
+
+function resetFrameExport() {
+  frameExportTask = null;
+  exportFrameButton.querySelector('span').textContent = '当前帧';
+  exportFrameButton.removeAttribute('aria-busy');
+  exportFrameButton.removeAttribute('aria-disabled');
 }
 
 function cancelBatchExport() {
   if (!batchExportTask) return false;
   const task = batchExportTask;
   batchExportTask = null;
-  task.controller.abort();
+  task.abort();
   exportAllButton.querySelector('span').textContent = '批量导出';
   exportAllButton.removeAttribute('aria-busy');
-  toast('正在取消批量导出…', 1800);
   return true;
 }
 
 function cancelRunningExports() {
   // 切换特效 / 关闭弹窗时静默取消；旧 Promise 的回调仍会经过身份检查。
-  if (sheetExportTask) {
-    const task = sheetExportTask;
-    sheetExportTask = null;
-    task.controller.abort();
-    exportSheetButton.querySelector('span').textContent = '导出图集';
-  }
-  if (batchExportTask) {
-    const task = batchExportTask;
-    batchExportTask = null;
-    task.controller.abort();
-    exportAllButton.querySelector('span').textContent = '批量导出';
-    exportAllButton.removeAttribute('aria-busy');
+  cancelSheetExport();
+  cancelBatchExport();
+  if (frameExportTask) {
+    const task = frameExportTask;
+    resetFrameExport();
+    task.abort();
   }
 }
 
@@ -330,7 +334,7 @@ function select(def) {
   updateChips();
   updateAdvSummary(p);
   syncFavBtn();
-  sheet.set(def, p);
+  sheet.set(def, p, player.inst.fit);
   syncTransport();
 }
 
@@ -366,7 +370,7 @@ function applyParams(p) {
   syncTransport();
   updateChips();
   updateAdvSummary(p);
-  sheet.set(currentDef(), p);
+  sheet.set(currentDef(), p, player.inst.fit);
   save();
 }
 
@@ -455,7 +459,7 @@ function randomize() {
   quickControls.set('frames', p.frames);
   updateChips();
   updateAdvSummary(p);
-  sheet.set(def, p);
+  sheet.set(def, p, player.inst.fit);
   save();
 }
 
@@ -479,20 +483,17 @@ function sheetLabel(r) {
 
 async function doExportSheet() {
   if (!player.inst) return;
-  if (sheetExportTask) { cancelSheetExport(); return; }
-  // Freeze the current parameter and aim state. The chunked exporter yields
-  // between frames, so it must not share the live instance with UI playback.
+  if (cancelSheetExport()) { toast('正在取消图集导出…'); return; }
+  // 与批量导出一样按参数独立取景，避免临时瞄准或后续调参影响分帧渲染。
   const source = player.inst;
-  const inst = createEffect(source.def, { ...source.p, ...source.adv }, { fit: false });
-  inst.aim.active = false;
-  const controller = new AbortController();
-  const task = { controller };
+  const inst = createEffect(source.def, { ...source.p, ...source.adv });
+  const task = new AbortController();
   sheetExportTask = task;
   const label = exportSheetButton.querySelector('span');
   label.textContent = `取消导出 · 0/${inst.total}`;
   try {
     const result = await exportSheet(inst, {
-      signal: controller.signal,
+      signal: task.signal,
       onProgress: (done, total) => {
         if (sheetExportTask === task) label.textContent = `取消导出 · ${done}/${total}`;
       },
@@ -512,9 +513,21 @@ async function doExportSheet() {
 }
 
 async function doExportFrame() {
-  if (!player.inst) return;
-  try { toast(sheetLabel(await exportFrame(player.inst, player.frame))); }
-  catch (e) { console.error(e); toast('导出失败：' + e.message); }
+  if (!player.inst || frameExportTask) return;
+  const task = new AbortController();
+  frameExportTask = task;
+  // 原生 disabled 会移走键盘焦点，重复激活由上面的任务检查拦截。
+  exportFrameButton.setAttribute('aria-busy', 'true');
+  exportFrameButton.setAttribute('aria-disabled', 'true');
+  exportFrameButton.querySelector('span').textContent = '导出中…';
+  try {
+    const result = await exportFrame(player.inst, player.frame, { signal: task.signal });
+    if (frameExportTask === task) toast(sheetLabel(result));
+  } catch (e) {
+    if (frameExportTask === task) { console.error(e); toast('导出失败：' + e.message); }
+  } finally {
+    if (frameExportTask === task) resetFrameExport();
+  }
 }
 
 function doExportJSON() {
@@ -523,10 +536,9 @@ function doExportJSON() {
 }
 
 async function doExportAll() {
-  if (batchExportTask) { cancelBatchExport(); return; }
+  if (cancelBatchExport()) { toast('正在取消批量导出…'); return; }
   const items = visibleEffects();
-  const controller = new AbortController();
-  const task = { controller };
+  const task = new AbortController();
   batchExportTask = task;
   const label = exportAllButton.querySelector('span');
   label.textContent = `取消批量导出 · 0/${items.length}`;
@@ -537,7 +549,7 @@ async function doExportAll() {
         if (batchExportTask !== task) return;
         label.textContent = `取消批量导出 · ${n}/${total}`;
         toast(`批量导出 ${n} / ${total}：${name}`, 5000);
-      }, { signal: controller.signal });
+      }, { signal: task.signal });
     if (batchExportTask === task) {
       toast(`已导出 ${items.length} 个图集（浏览器可能询问是否允许批量下载）`, 3200);
     }
@@ -587,13 +599,12 @@ el.scrub.addEventListener('input', () => { player.playing = false; player.seek(N
 el.loop.addEventListener('change', () => { state.loopPlayback = el.loop.checked; player.loopPlayback = state.loopPlayback; save(); });
 $('#btn-random').addEventListener('click', randomize);
 $('#btn-reset').addEventListener('click', reset);
-$('#btn-export').addEventListener('click', doExportSheet);
-$('#btn-export-frame').addEventListener('click', doExportFrame);
+exportSheetButton.addEventListener('click', doExportSheet);
+exportFrameButton.addEventListener('click', doExportFrame);
 $('#btn-export-json').addEventListener('click', doExportJSON);
-$('#btn-export-all').addEventListener('click', doExportAll);
+exportAllButton.addEventListener('click', doExportAll);
 
 // 搜索输入防抖，避免每敲一个字就重建整张列表
-let searchTimer = 0;
 function syncSearchClear() {
   const has = !!el.search.value;
   el.searchClear.classList.toggle('hidden', !has);
@@ -616,7 +627,6 @@ $('#sort-effects').value = state.sort;
 $('#filter-playback').addEventListener('change', (e) => { state.playbackFilter = e.target.value; save(); renderList(); });
 $('#sort-effects').addEventListener('change', (e) => { state.sort = e.target.value; save(); renderList(); });
 $('#btn-clear-filters').addEventListener('click', () => {
-  clearTimeout(searchTimer);
   el.search.value = '';
   state.category = 'all';
   state.playbackFilter = 'all';
@@ -643,15 +653,15 @@ function isModalTabbable(node) {
 
 window.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.shiftKey && e.key !== 'Tab') return;
   const modalOpen = !el.modal.classList.contains('hidden');
   const target = e.target instanceof Element ? e.target : null;
-  const tag = (target?.tagName || '').toLowerCase();
-  const typing = tag === 'input' || tag === 'select' || tag === 'textarea';
-  const nativeInteractive = !!target?.closest('button, summary, a[href], [role="button"], [contenteditable="true"]');
+  const typing = target?.isContentEditable || target?.closest('input, select, textarea');
 
   if (!modalOpen) {
-    if (typing || nativeInteractive) {
-      if (typing && e.key === 'Escape' && el.search.value) {
+    if (typing) {
+      if (target === el.search && e.key === 'Escape' && el.search.value) {
+        e.preventDefault();
         el.search.value = '';
         syncSearchClear();
         renderList();
@@ -665,7 +675,15 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (e.key === 'Escape') { close(); return; }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (el.viewMenu.classList.contains('hidden')) close();
+    else {
+      setViewMenu(false);
+      el.view.focus({ preventScroll: true });
+    }
+    return;
+  }
   if (e.key === 'Tab') {
     const focusable = $$('#modal button, #modal input, #modal select, #modal textarea, #modal summary, #modal a[href], #modal [contenteditable="true"], #modal [tabindex]')
       .filter(isModalTabbable);
@@ -678,12 +696,16 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (typing || nativeInteractive) return;
-  if (e.code === 'Space') { e.preventDefault(); player.toggle(); }
-  else if (e.code === 'ArrowLeft') { e.preventDefault(); player.playing = false; player.seek(player.frame - 1); }
+  if (typing) return;
+  if (e.code === 'Space') {
+    if (target?.closest('button, summary, a[href], [role="button"]')) return;
+    e.preventDefault();
+    player.toggle();
+  } else if (e.code === 'ArrowLeft') { e.preventDefault(); player.playing = false; player.seek(player.frame - 1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); player.playing = false; player.seek(player.frame + 1); }
   else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFav(state.effectId); }
   else if (e.key === 'b' || e.key === 'B') {
+    e.preventDefault();
     const list = ['grid', 'dark', 'ground', 'light'];
     setBg(list[(list.indexOf(state.bg) + 1) % list.length]);
   }
