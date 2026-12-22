@@ -459,5 +459,5 @@ try {
     }
   }
   server.close();
-  fs.rmSync(temp, { recursive: true, force: true });
+  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
 }

@@ -128,7 +128,7 @@ node tools/browser-stress.mjs --duration 15000 --all-playback
 ## 本轮 Chromium 浏览器与压力复测
 
 - `npm run test:browser` 已通过：交互测试覆盖原生 Space、分类焦点、控件同步、图集状态/导出取消等；browser UX 覆盖 157 个注册项、320/390/768/1440px、触屏卡片/弹窗滚动、闭合 `details` 下真实 tabbable 焦点陷阱、交互 `pointermove`、自然 rest / 手动暂停 / reduced-motion 的原始末帧像素比较及恢复重锚。修复前复现的根因为 `getClientRects()` 对闭合 `details` 中不能 focus 的 input 仍返回非零布局框；现在焦点候选过滤闭合 details 内容并保留 summary。
-- [本轮 157 全库压力报告路径待命令完成后补入]（复跑进行中）。压力脚本覆盖滚动/补海报、157 个特效各自完整定义帧推进、UI 成功 PNG 下载和分帧大图集导出；初轮确实完成了播放与下载检查，但因 `exp.116` 在触屏 48px 首帧耗时约 51.2ms、海报任务约 53.4ms 触发严格 50ms 门禁，整体退出失败。随后仅为实测高代价的 `light.rays`、`exp.114`、`exp.116`、`exp.132` 增加首帧低分辨率提示（普通触屏卡片仍为 48px），修复后的复跑必须以最终退出码和报告为准。
+- 本轮 157 全库压力复跑以退出码 0 通过，报告：`/tmp/opencode/effectlab-stress-XblHUu/report.json`。脚本覆盖滚动/补海报、157 个特效各自完整定义帧推进、UI 成功 PNG 下载和分帧大图集导出；157/157 项全部推进且完整观察定义帧，浏览器异常 0。列表阶段长任务 0，`_poster` 峰值 31.8ms、`_pumpStep` 31.9ms，停滚可见海报缺失 0；成功 UI PNG 为 32×16，分帧大图集为 15360×512、像素差 0，取消后进度无残留。初轮曾因 `exp.116` 的 48px 首帧约 51.2ms、海报任务约 53.4ms 触发严格 50ms 门禁；现在仅对实测高代价的 `light.rays`、`exp.114`、`exp.116`、`exp.132` 首帧降至 32px，普通触屏卡片仍为 48px。
 - 压力测试在详情播放与大图集导出阶段仍需关注 4 倍 CPU 节流下的长任务；该范围与列表滚动门禁不同，真机及 GPU 内存尚未验证。
 - 已执行 `adb devices -l`，当前无连接设备；真实低端设备长时间滚动/播放、大尺寸导出内存、GPU 峰值和 Worker 渲染仍未完成。
-- UI 导出上限收紧为 3200 万像素（约 128 MB RGBA），core 的 `renderSheet()` 使用 128 MiB 上限；这是有意的内存预算收紧，不是浏览器回归通过声明。core/exporter 本轮仅作只读复审，未确认新的回归结果。
+- UI 导出上限收紧为 3200 万像素（约 128 MB RGBA），core 的 `renderSheet()` 使用 128 MiB 上限；这是有意的内存预算收紧。`npm test` 的 core/exporter 回归通过，浏览器压力也覆盖了实际下载；详情播放/大图集阶段仍观察到长任务，真实低端设备、GPU 峰值和 Worker 渲染仍未验证。

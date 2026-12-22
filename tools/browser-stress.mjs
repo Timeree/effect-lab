@@ -20,33 +20,56 @@ const allPlayback = process.argv.includes('--all-playback');
 assert.ok(Number.isFinite(duration) && duration >= 1000);
 fs.mkdirSync('/tmp/opencode', { recursive: true });
 const output = fs.mkdtempSync('/tmp/opencode/effectlab-stress-');
-const port = 9700 + process.pid % 1000;
 const chrome = spawn(process.env.CHROMIUM || 'chromium', [
   '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
-  `--remote-debugging-port=${port}`, `--user-data-dir=${output}/profile`, 'about:blank',
+  '--remote-debugging-port=0', `--user-data-dir=${output}/profile`, 'about:blank',
 ], { stdio: 'ignore' });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const errors = [], samples = [], downloads = [];
 const downloadNames = new Map();
 let ws, seq = 0;
 const pending = new Map();
+let wsFailure;
+const rejectPending = (detail) => {
+  wsFailure ||= new Error(`CDP connection closed${detail ? `: ${detail}` : ''}`);
+  for (const task of pending.values()) task.reject(wsFailure);
+  pending.clear();
+  return wsFailure;
+};
 const send = (method, params = {}) => new Promise((resolve, reject) => {
+  if (!ws || ws.readyState !== WebSocket.OPEN || wsFailure) {
+    reject(wsFailure || new Error('CDP connection closed: WebSocket is not open'));
+    return;
+  }
   const id = ++seq;
   pending.set(id, { resolve, reject });
-  ws.send(JSON.stringify({ id, method, params }));
+  try {
+    ws.send(JSON.stringify({ id, method, params }));
+  } catch (error) {
+    pending.delete(id);
+    reject(error);
+  }
 });
 try {
   let page;
-  for (let i = 0; i < 80; i++) {
+  const startupDeadline = Date.now() + 10000;
+  while (!page && Date.now() < startupDeadline) {
     try {
-      const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      const activePort = Number((await fs.promises.readFile(path.join(output, 'profile', 'DevToolsActivePort'), 'utf8')).split(/\r?\n/, 1)[0]);
+      assert.ok(Number.isInteger(activePort) && activePort > 0 && activePort <= 65535, 'Chromium DevToolsActivePort contains an invalid port');
+      const response = await fetch(`http://127.0.0.1:${activePort}/json/list`, {
+        signal: AbortSignal.timeout(Math.min(1000, startupDeadline - Date.now())),
+      });
+      assert.ok(response.ok, `Chromium /json/list returned HTTP ${response.status}`);
+      const tabs = await response.json();
       page = tabs.find((tab) => tab.type === 'page');
-      if (page) break;
     } catch {}
-    await delay(100);
+    if (!page) await delay(Math.min(100, Math.max(0, startupDeadline - Date.now())));
   }
-  assert.ok(page, 'Chromium 调试端口不可用');
+  assert.ok(page, 'Chromium DevTools endpoint did not start (DevToolsActivePort or /json/list unavailable)');
   ws = new WebSocket(page.webSocketDebuggerUrl);
+  ws.onclose = ({ code, reason }) => rejectPending(`WebSocket close ${code}${reason ? `: ${reason}` : ''}`);
+  ws.onerror = () => rejectPending('WebSocket error');
   ws.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.id && pending.has(message.id)) {
@@ -68,7 +91,11 @@ try {
       });
     }
   };
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', () => reject(wsFailure || new Error('CDP connection closed: WebSocket error')), { once: true });
+    ws.addEventListener('close', () => reject(wsFailure || new Error('CDP connection closed before open')), { once: true });
+  });
   const evaluate = async (expression) => {
     const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
