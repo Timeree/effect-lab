@@ -27,6 +27,7 @@
 - [x] **渲染热点**：`tools/test-periodic-noise.mjs` 逐值比较小周期格点缓存和通用 `pfbm2`，`tools/test-bloom.mjs` 用旧滑窗顺序校验新泛光结果的 Float32 位模式。缓存按实例惰性创建，不共享跨种子的数值。
 - [x] **实际 PNG 取景和参数框**：离线页逐项导出，并在 Chromium 中逐帧拖动预览对照 PNG。默认 157 项共 2506 帧，RGBA8 差异 0，数值框步进冲突 0。`npm run test:browser` 固定回归 `shield.hex` 两个重复周期及当前帧 PNG 与预览的一致性。
 - [x] **交互**：真实键盘验证弹窗默认焦点下的 F/B 和方向键、按钮原生 Space、Esc 先收起视图设置、清空搜索无二次重建、关闭或切换中止三类图像导出。390px 触滚保持单次特效暂停位置；`tools/test-player.mjs` 另以 `muzzle.ion` 像素检查触摸轻点重播方向。列表自然静置、手动停止、减少动态仍保留原始末帧，包括透明帧。
+- [x] **全库实时播放与发布**：`def03a4` 的[常规 CI](https://github.com/Timeree/effect-lab/actions/runs/51195103891)、[手动完整压力检查](https://github.com/Timeree/effect-lab/actions/runs/51195237394)及 [Pages 部署](https://github.com/Timeree/effect-lab/actions/runs/51195101769)均通过。本地和 GitHub 各观察到 157/157 个特效、2506/2506 帧，滚动和补图阶段无长任务，落盘 15360×512 PNG 像素差为 0。首页、脚本、样式及独立 HTML 与发布产物逐字节一致。
 
 ## 上一轮已补证据（至 `ecd3a99`）
 
@@ -48,7 +49,7 @@
 - [ ] 4 倍 CPU 节流下，详情和大图集导出阶段仍有长任务。十个分类代表项的对照运行中，导出阶段峰值由 105ms 降到 85ms；这不是所有场景的耗时上限。详见 [性能复测](VISUAL-REVIEW.md)。
 - [x] **完整 `npm run test:browser`**：真实浏览器交互与 browser UX 子集均通过；细节见上方。
 - [x] **上一轮 157 个特效的 all-playback / 压力测试**：修复四个实测高耗时特效的首帧 32px 降档提示后，`node tools/browser-stress.mjs --duration 15000 --all-playback` 以退出码 0 通过；157/157 项均推进且观察到全部定义帧，无浏览器异常；列表滚动/补图长任务 0、`_poster` 峰值 31.8ms、`_pumpStep` 31.9ms、停滚可见海报缺失 0；成功 UI PNG 为 32×16，另测小图集像素差 0、取消后无残留。报告：`/tmp/opencode/effectlab-stress-XblHUu/report.json`。
-- [x] **CI 结果**：提交 `c74def2` 的 GitHub Actions Check 通过；`npm ci`、`npm test`、`check:deep`、构建、真实浏览器回归和提交产物一致性检查均通过。此前提交曾暴露 Chromium profile 清理竞态与启动端点时序问题，已分别加入有限清理重试、自动调试端口和有界诊断等待。
+- [x] **历史 CI 结果**：提交 `c74def2` 的 GitHub Actions Check 通过；`npm ci`、`npm test`、`check:deep`、构建、真实浏览器回归和提交产物一致性检查均通过。此前提交曾暴露 Chromium profile 清理竞态与启动端点时序问题，已分别加入有限清理重试、自动调试端口和有界诊断等待。
 - [ ] **真实低端移动设备、GPU 峰值和 Worker 渲染**：已执行 `adb devices -l`，当前无连接设备；真机长时间滚动/播放、大尺寸导出内存、GPU 峰值和 Worker 渲染仍未完成。
 
 ## 最近回归命令
