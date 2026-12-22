@@ -37,7 +37,7 @@
 - [ ] 4 倍 CPU 节流的详情播放/大图集导出阶段仍观察到最高约 105ms 长任务；真实低端设备与 Worker 渲染仍需后续评估。
 - [x] **完整 `npm run test:browser`**：真实浏览器交互与 browser UX 子集均通过；细节见上方。
 - [x] **当前 157 个特效的 all-playback / 压力测试**：修复四个实测高耗时特效的首帧 32px 降档提示后，`node tools/browser-stress.mjs --duration 15000 --all-playback` 以退出码 0 通过；157/157 项均推进且观察到全部定义帧，无浏览器异常；列表滚动/补图长任务 0、`_poster` 峰值 31.8ms、`_pumpStep` 31.9ms、停滚可见海报缺失 0；成功 UI PNG 为 32×16，分帧大图集像素差 0、取消后无残留。报告：`/tmp/opencode/effectlab-stress-XblHUu/report.json`。
-- [ ] **CI 结果待验证**：旧提交的 CI 浏览器步骤在功能断言通过后因 Chromium profile 清理竞态报 `ENOTEMPTY`；已加入有限重试，需推送修复提交后确认新的 Check 结果。
+- [x] **CI 结果**：提交 `c74def2` 的 GitHub Actions Check 通过；`npm ci`、`npm test`、`check:deep`、构建、真实浏览器回归和提交产物一致性检查均通过。此前提交曾暴露 Chromium profile 清理竞态与启动端点时序问题，已分别加入有限清理重试、自动调试端口和有界诊断等待。
 - [ ] **真实低端移动设备、GPU 峰值和 Worker 渲染**：已执行 `adb devices -l`，当前无连接设备；真机长时间滚动/播放、大尺寸导出内存、GPU 峰值和 Worker 渲染仍未完成。
 
 ## 最近回归命令
