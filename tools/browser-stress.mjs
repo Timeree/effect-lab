@@ -5,6 +5,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import EFFECTS from '../src/effects/index.js';
+
+const expectedEffectIDs = EFFECTS.map((effect) => effect.id).sort();
+assert.equal(new Set(expectedEffectIDs).size, expectedEffectIDs.length, '源码特效 ID 必须唯一');
 
 const arg = (key, fallback) => {
   const i = process.argv.indexOf('--' + key);
@@ -14,6 +18,7 @@ const duration = Number(arg('duration', 120000));
 const baseURL = arg('url', 'http://127.0.0.1:5199/');
 const allPlayback = process.argv.includes('--all-playback');
 assert.ok(Number.isFinite(duration) && duration >= 1000);
+fs.mkdirSync('/tmp/opencode', { recursive: true });
 const output = fs.mkdtempSync('/tmp/opencode/effectlab-stress-');
 const port = 9700 + process.pid % 1000;
 const chrome = spawn(process.env.CHROMIUM || 'chromium', [
@@ -22,6 +27,7 @@ const chrome = spawn(process.env.CHROMIUM || 'chromium', [
 ], { stdio: 'ignore' });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const errors = [], samples = [], downloads = [];
+const downloadNames = new Map();
 let ws, seq = 0;
 const pending = new Map();
 const send = (method, params = {}) => new Promise((resolve, reject) => {
@@ -50,8 +56,16 @@ try {
       else task.resolve(message.result);
     } else if (message.method === 'Runtime.exceptionThrown') {
       errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+    } else if (message.method === 'Browser.downloadWillBegin') {
+      downloadNames.set(message.params.guid, message.params.suggestedFilename);
     } else if (message.method === 'Browser.downloadProgress' && message.params.state === 'completed') {
-      downloads.push(message.params.guid);
+      downloads.push({
+        guid: message.params.guid,
+        state: message.params.state,
+        name: downloadNames.get(message.params.guid),
+        receivedBytes: message.params.receivedBytes,
+        filePath: message.params.filePath,
+      });
     }
   };
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
@@ -72,7 +86,10 @@ try {
     if (await evaluate('Boolean(window.__fxList && __fxList.rows.length)')) break;
     await delay(100);
   }
-  assert.equal(await evaluate('__fxList.rows.length'), 156);
+  const browserEffectIDs = await evaluate('__fxList.rows.map(row => row.def.id)');
+  assert.equal(new Set(browserEffectIDs).size, browserEffectIDs.length, '浏览器特效 ID 必须唯一');
+  assert.deepEqual([...new Set(browserEffectIDs)].sort(), expectedEffectIDs,
+    '浏览器 bundle 特效 ID 必须与当前源码全量 ID 集合严格一致');
   assert.equal(await evaluate('__fxList.maxAnim'), 12, '触屏模式动画上限应为 12');
   await evaluate(`(() => {
     window.stress = { renders: 0, rendersDuringScroll: 0, maxSheets: 0, maxPicked: 0, longTasks: [], renderCosts: {}, uiTaskCosts: {}, sweeps: 0 };
@@ -208,7 +225,10 @@ try {
     console.log(JSON.stringify({playbackCategory:category,effects:results.length,stalled:results.filter(r=>!r.advanced).map(r=>r.id)}));
     fs.writeFileSync(path.join(output,'playback.json'),JSON.stringify(livePlayback,null,2));
     }
-    assert.equal(livePlayback.length,156);
+    const playbackIDs = livePlayback.map((item) => item.id);
+    assert.equal(new Set(playbackIDs).size, playbackIDs.length, '完整播放审计中每个特效只能出现一次');
+    assert.deepEqual([...new Set(playbackIDs)].sort(), expectedEffectIDs,
+      '--all-playback 审计 ID 必须与当前源码全量 ID 集合严格一致');
     assert.ok(livePlayback.every(item=>item.advanced),'每个特效都必须实际推进播放帧');
     for (const id of ['exp.116','exp.132']) {
       const effect = livePlayback.find((item) => item.id === id);
@@ -231,6 +251,35 @@ try {
   await evaluate(`document.querySelector('#btn-export').click()`);
   await delay(120);
   const uiCancel = await evaluate(`({ requested:${uiCancelRequested}, restarted:${restartedLabel}, label:document.querySelector('#btn-export span').textContent, toast:document.querySelector('#toast').textContent })`);
+  // Exercise the successful app-button path with a small sheet; the later direct
+  // large export below continues to cover the existing pressure limits.
+  await evaluate(`__fxList.onOpen('light.prism')`);
+  const uiDownloadStart = downloads.length;
+  await evaluate(`(() => {
+    const set = (selector, value) => {
+      const input = document.querySelector(selector);
+      input.value = String(value);
+      input.dispatchEvent(new Event('change', { bubbles:true }));
+    };
+    set('#quick-params input[aria-label="尺寸 数值"]', 16);
+    set('#quick-params input[aria-label="帧数 数值"]', 2);
+    set('#adv-params input[aria-label="重复 数值"]', 1);
+    set('#adv-params input[aria-label="导出放大 数值"]', 1);
+    document.querySelector('#btn-export').click();
+  })()`);
+  for (let i = 0; i < 100 && downloads.length === uiDownloadStart; i++) await delay(100);
+  const uiDownload = downloads.at(-1);
+  assert.ok(uiDownload && downloads.length === uiDownloadStart + 1, 'UI 图集导出必须收到恰好一个 completed 下载事件');
+  assert.ok(uiDownload.name?.startsWith('light_prism_') && uiDownload.name.endsWith('.png'),
+    'UI completed 下载事件必须指向当前特效的 PNG 文件名');
+  const uiPNGPath = uiDownload.filePath || path.join(output, uiDownload.name);
+  assert.ok(fs.existsSync(uiPNGPath), 'UI completed 下载事件对应的 PNG 文件必须已落盘');
+  const uiPNG = fs.readFileSync(uiPNGPath);
+  assert.equal(uiPNG.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'UI 下载文件必须具有 PNG 文件头');
+  assert.ok(uiPNG.length >= 24, 'UI 下载 PNG 必须包含尺寸信息');
+  const uiDownloadEvidence = { ...uiDownload, signature: uiPNG.subarray(0, 8).toString('hex'),
+    width: uiPNG.readUInt32BE(16), height: uiPNG.readUInt32BE(20), bytes: uiPNG.length };
+  assert.deepEqual([uiDownloadEvidence.width, uiDownloadEvidence.height], [32, 16], 'UI 导出须使用面板的 16px、2 帧参数');
   await evaluate(`__fxList.onOpen('exp.116')`);
   await delay(15000);
   await takeSample('play-nebula-15s');
@@ -279,7 +328,7 @@ try {
   });
   await send('HeapProfiler.collectGarbage');
   await takeSample('after-export-gc');
-  const report = { emulation: { width:390, height:844, cpuSlowdown:4, duration }, samples, livePlayback, uiCancel, exported, pngs, errors, output };
+  const report = { emulation: { width:390, height:844, cpuSlowdown:4, duration }, samples, livePlayback, uiCancel, uiDownload: uiDownloadEvidence, exported, downloads, pngs, errors, output };
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ output, exported, pngs, errors }, null, 2));
   assert.equal(errors.length, 0, '浏览器不得出现未捕获异常');
@@ -297,6 +346,7 @@ try {
   assert.equal(uiCancel.requested, true, '图集导出按钮显示取消与进度');
   assert.equal(uiCancel.label, '导出图集', 'UI 取消后恢复按钮标签');
   assert.equal(uiCancel.restarted, true, '取消后可以立即重新开始导出');
+  assert.ok(downloads.some((download) => download.guid === uiDownload.guid), 'UI 成功下载必须包含浏览器 completed 事件证据');
   assert.ok(livePlayback.filter((item) => item.advanced).length >= 9, '各分类代表特效应能推进实时播放');
   assert.ok(pngs.some((png) => png.width === 15360 && png.height === 512 && png.signature === '89504e470d0a1a0a'));
 } finally {

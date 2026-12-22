@@ -1,0 +1,54 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run check:deep
+      - run: npm run build
+      - name: Verify browser interactions
+        env:
+          CHROMIUM: google-chrome
+        run: |
+          set -eu
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            echo 'Required preinstalled google-chrome executable was not found on this runner.' >&2
+            exit 1
+          fi
+
+          node server.mjs 5199 > /tmp/effectlab-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error http://127.0.0.1:5199/ >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo 'Server readiness check failed after 30 attempts; server log follows:' >&2
+            cat /tmp/effectlab-server.log >&2
+            exit 1
+          fi
+
+          npm run test:browser
+      - name: Verify committed build artifacts
+        run: git diff --exit-code -- dist/app.js dist/lab.css effect-lab.html

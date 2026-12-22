@@ -35,6 +35,7 @@ export default defineEffect({
     const beat = 0.85 + 0.15 * Math.sin(t * TAU * 2);
     heatOrb(s, 0, 0.46, 0.24, (0.8 + 0.3 * fr.next()) * beat * pool, 0.5);
     s.emit(fireRamp(core), true, 0.9);
+    s.clearHeat();
     s.glow(0, 0.46, 0.3, col, 0.14 * pool * beat, 2);
     // 喷发液滴：抛物线 + 端点包络（循环无缝），热度随液滴写入
     eachFountain(c.drops, t, (d, x, y, u, env) => {

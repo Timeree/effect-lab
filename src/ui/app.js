@@ -116,6 +116,7 @@ const advSchema = ADVANCED_SCHEMA.filter((f) => !QUICK_ADV_KEYS.includes(f.key))
 
 // ---------- 左侧分类 ----------
 function renderCats() {
+  const focusedCat = document.activeElement?.closest?.('#cat-bar [data-cat]')?.dataset.cat || null;
   const counts = new Map();
   for (const d of effects) counts.set(d.category, (counts.get(d.category) || 0) + 1);
 
@@ -141,6 +142,10 @@ function renderCats() {
     if (n) nodes.push(item(c.id, c.name, c.color, n));
   }
   el.catBar.replaceChildren(...nodes);
+  if (focusedCat) {
+    const next = $$('[data-cat]', el.catBar).find((button) => button.dataset.cat === focusedCat);
+    if (next) next.focus({ preventScroll: true });
+  }
 }
 
 function visibleEffects() {
@@ -195,19 +200,52 @@ function toggleFav(id) {
 }
 
 // ---------- 弹窗 ----------
-let sheetExportController = null;
+let sheetExportTask = null;
+let batchExportTask = null;
 const exportSheetButton = $('#btn-export');
+const exportAllButton = $('#btn-export-all');
 function cancelSheetExport() {
-  if (!sheetExportController) return;
-  sheetExportController.abort();
-  sheetExportController = null;
+  if (!sheetExportTask) return false;
+  const task = sheetExportTask;
+  sheetExportTask = null;
+  task.controller.abort();
   exportSheetButton.querySelector('span').textContent = '导出图集';
   toast('正在取消图集导出…', 1800);
+  return true;
+}
+
+function cancelBatchExport() {
+  if (!batchExportTask) return false;
+  const task = batchExportTask;
+  batchExportTask = null;
+  task.controller.abort();
+  exportAllButton.querySelector('span').textContent = '批量导出';
+  exportAllButton.removeAttribute('aria-busy');
+  toast('正在取消批量导出…', 1800);
+  return true;
+}
+
+function cancelRunningExports() {
+  // 切换特效 / 关闭弹窗时静默取消；旧 Promise 的回调仍会经过身份检查。
+  if (sheetExportTask) {
+    const task = sheetExportTask;
+    sheetExportTask = null;
+    task.controller.abort();
+    exportSheetButton.querySelector('span').textContent = '导出图集';
+  }
+  if (batchExportTask) {
+    const task = batchExportTask;
+    batchExportTask = null;
+    task.controller.abort();
+    exportAllButton.querySelector('span').textContent = '批量导出';
+    exportAllButton.removeAttribute('aria-busy');
+  }
 }
 
 function open(id) {
   const def = byId.get(id);
   if (!def) return;
+  if (state.effectId !== id) cancelRunningExports();
   if (el.modal.classList.contains('hidden')) returnFocus = document.activeElement;
   state.effectId = id;
   el.modal.classList.remove('hidden');
@@ -233,7 +271,7 @@ function setHash(hash) {
 
 function close() {
   if (el.modal.classList.contains('hidden')) return;
-  cancelSheetExport();
+  cancelRunningExports();
   el.modal.classList.add('hidden');
   document.body.classList.remove('modal-open');
   $('.shell').inert = false;
@@ -244,9 +282,11 @@ function close() {
   list.refresh(state.effectId);
   setHash('');
   document.title = '特效实验室 · Effect Lab';
-  if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
-    returnFocus.focus({ preventScroll: true });
-  }
+  const card = list.byId?.get(state.effectId)?.el;
+  const target = returnFocus && returnFocus.isConnected
+    && returnFocus !== document.body && returnFocus !== document.documentElement
+    && typeof returnFocus.focus === 'function' ? returnFocus : card || el.search;
+  if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
   returnFocus = null;
 }
 
@@ -361,14 +401,22 @@ function setBg(bg) {
   save();
   el.wrap.classList.remove('bg-grid', 'bg-dark', 'bg-ground', 'bg-light');
   el.wrap.classList.add('bg-' + bg);
-  for (const b of $$('#bg-switch button')) b.classList.toggle('on', b.dataset.bg === bg);
+  for (const b of $$('#bg-switch button')) {
+    const selected = b.dataset.bg === bg;
+    b.classList.toggle('on', selected);
+    b.setAttribute('aria-pressed', String(selected));
+  }
 }
 
 function setBlend(blend) {
   state.blend = blend;
   save();
   el.wrap.classList.toggle('add', blend === 'add');
-  for (const b of $$('#blend-switch button')) b.classList.toggle('on', b.dataset.blend === blend);
+  for (const b of $$('#blend-switch button')) {
+    const selected = b.dataset.blend === blend;
+    b.classList.toggle('on', selected);
+    b.setAttribute('aria-pressed', String(selected));
+  }
 }
 
 // ---------- 随机 / 重置 ----------
@@ -431,27 +479,33 @@ function sheetLabel(r) {
 
 async function doExportSheet() {
   if (!player.inst) return;
-  if (sheetExportController) { cancelSheetExport(); return; }
+  if (sheetExportTask) { cancelSheetExport(); return; }
   // Freeze the current parameter and aim state. The chunked exporter yields
   // between frames, so it must not share the live instance with UI playback.
   const source = player.inst;
   const inst = createEffect(source.def, { ...source.p, ...source.adv }, { fit: false });
   inst.aim.active = false;
   const controller = new AbortController();
-  sheetExportController = controller;
+  const task = { controller };
+  sheetExportTask = task;
   const label = exportSheetButton.querySelector('span');
   label.textContent = `取消导出 · 0/${inst.total}`;
   try {
-    toast(sheetLabel(await exportSheet(inst, {
+    const result = await exportSheet(inst, {
       signal: controller.signal,
-      onProgress: (done, total) => { label.textContent = `取消导出 · ${done}/${total}`; },
-    })));
+      onProgress: (done, total) => {
+        if (sheetExportTask === task) label.textContent = `取消导出 · ${done}/${total}`;
+      },
+    });
+    if (sheetExportTask === task) toast(sheetLabel(result));
   } catch (e) {
-    if (e.name === 'AbortError') toast('图集导出已取消');
-    else { console.error(e); toast('导出失败：' + e.message); }
+    if (sheetExportTask === task) {
+      if (e.name === 'AbortError') toast('图集导出已取消');
+      else { console.error(e); toast('导出失败：' + e.message); }
+    }
   } finally {
-    if (sheetExportController === controller) {
-      sheetExportController = null;
+    if (sheetExportTask === task) {
+      sheetExportTask = null;
       label.textContent = '导出图集';
     }
   }
@@ -469,18 +523,35 @@ function doExportJSON() {
 }
 
 async function doExportAll() {
+  if (batchExportTask) { cancelBatchExport(); return; }
   const items = visibleEffects();
-  const btn = $('#btn-export-all');
-  btn.disabled = true;
+  const controller = new AbortController();
+  const task = { controller };
+  batchExportTask = task;
+  const label = exportAllButton.querySelector('span');
+  label.textContent = `取消批量导出 · 0/${items.length}`;
+  exportAllButton.setAttribute('aria-busy', 'true');
   try {
     await exportBatch(items.map((def) => ({ def, params: paramsOf(def.id) })),
-      (n, total, name) => toast(`批量导出 ${n} / ${total}：${name}`, 5000));
-    toast(`已导出 ${items.length} 个图集（浏览器可能询问是否允许批量下载）`, 3200);
+      (n, total, name) => {
+        if (batchExportTask !== task) return;
+        label.textContent = `取消批量导出 · ${n}/${total}`;
+        toast(`批量导出 ${n} / ${total}：${name}`, 5000);
+      }, { signal: controller.signal });
+    if (batchExportTask === task) {
+      toast(`已导出 ${items.length} 个图集（浏览器可能询问是否允许批量下载）`, 3200);
+    }
   } catch (e) {
-    console.error(e);
-    toast('批量导出中断：' + e.message);
+    if (batchExportTask === task) {
+      if (e.name === 'AbortError') toast('批量导出已取消');
+      else { console.error(e); toast('批量导出中断：' + e.message); }
+    }
   } finally {
-    btn.disabled = false;
+    if (batchExportTask === task) {
+      batchExportTask = null;
+      label.textContent = '批量导出';
+      exportAllButton.removeAttribute('aria-busy');
+    }
   }
 }
 
@@ -554,14 +625,33 @@ $('#btn-clear-filters').addEventListener('click', () => {
   save(); renderCats(); renderList();
 });
 
+function isModalTabbable(node) {
+  if (node.matches(':disabled') || node.tabIndex < 0) return false;
+  if (node.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]')) return false;
+  const visibility = getComputedStyle(node).visibility;
+  if (visibility === 'hidden' || visibility === 'collapse') return false;
+  if (!node.getClientRects().length) return false;
+  // Chromium 的 closed details 后代仍可能有 rect；须逐层检查可见的 summary。
+  for (let ancestor = node; ancestor && el.modal.contains(ancestor); ancestor = ancestor.parentElement) {
+    if (getComputedStyle(ancestor).contentVisibility === 'hidden') return false;
+    if (ancestor === node || ancestor.tagName !== 'DETAILS' || ancestor.open) continue;
+    const summary = [...ancestor.children].find((child) => child.tagName === 'SUMMARY');
+    if (!summary?.contains(node)) return false;
+  }
+  return true;
+}
+
 window.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
   const modalOpen = !el.modal.classList.contains('hidden');
-  const tag = (e.target.tagName || '').toLowerCase();
+  const target = e.target instanceof Element ? e.target : null;
+  const tag = (target?.tagName || '').toLowerCase();
   const typing = tag === 'input' || tag === 'select' || tag === 'textarea';
+  const nativeInteractive = !!target?.closest('button, summary, a[href], [role="button"], [contenteditable="true"]');
 
   if (!modalOpen) {
-    if (typing) {
-      if (e.key === 'Escape' && el.search.value) {
+    if (typing || nativeInteractive) {
+      if (typing && e.key === 'Escape' && el.search.value) {
         el.search.value = '';
         syncSearchClear();
         renderList();
@@ -577,8 +667,8 @@ window.addEventListener('keydown', (e) => {
 
   if (e.key === 'Escape') { close(); return; }
   if (e.key === 'Tab') {
-    const focusable = $$('#modal button:not(:disabled), #modal input:not(:disabled), #modal select:not(:disabled), #modal summary, #modal [tabindex]:not([tabindex="-1"])')
-      .filter((node) => node.getClientRects().length > 0);
+    const focusable = $$('#modal button, #modal input, #modal select, #modal textarea, #modal summary, #modal a[href], #modal [contenteditable="true"], #modal [tabindex]')
+      .filter(isModalTabbable);
     if (!focusable.length) { e.preventDefault(); el.modal.focus(); return; }
     const first = focusable[0], last = focusable[focusable.length - 1];
     if (e.shiftKey && (document.activeElement === first || !el.modal.contains(document.activeElement))) {
@@ -588,7 +678,7 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (typing) return;
+  if (typing || nativeInteractive) return;
   if (e.code === 'Space') { e.preventDefault(); player.toggle(); }
   else if (e.code === 'ArrowLeft') { e.preventDefault(); player.playing = false; player.seek(player.frame - 1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); player.playing = false; player.seek(player.frame + 1); }
@@ -605,7 +695,15 @@ function hashEffectId() {
 window.addEventListener('hashchange', () => {
   const id = hashEffectId();
   if (byId.has(id) && (el.modal.classList.contains('hidden') || id !== state.effectId)) open(id);
-  else if (!id) close();
+  else if (!id) {
+    if (!el.modal.classList.contains('hidden')) close();
+    else if (location.hash) setHash('');
+  }
+  else {
+    // 无效 hash 不代表任何界面状态；回到列表并移除过期/手输的 hash。
+    if (!el.modal.classList.contains('hidden')) close();
+    else setHash('');
+  }
 });
 
 // ---------- 启动 ----------
@@ -616,3 +714,4 @@ renderList();
 syncFavBtn();
 const hashId = hashEffectId();
 if (byId.has(hashId)) open(hashId);
+else if (location.hash) setHash('');

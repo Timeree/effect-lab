@@ -11,6 +11,22 @@ function styleRange(input, v, min, max) {
   input.style.setProperty('--p', pct(v, min, max).toFixed(2) + '%');
 }
 
+function decimalPlaces(value) {
+  const [coefficient, exponent = '0'] = Number(value).toString().toLowerCase().split('e');
+  return Math.max(0, (coefficient.split('.')[1]?.length || 0) - Number(exponent));
+}
+
+function normalizeNumeric(value, f, step) {
+  let x = value;
+  if (f.type === 'int') x = Math.round(x);
+  else if (step > 0) {
+    const steps = Math.round((x - f.min) / step + 1e-9);
+    const places = Math.min(12, Math.max(decimalPlaces(f.min), decimalPlaces(step)) + 2);
+    x = Number((f.min + steps * step).toFixed(places));
+  }
+  return clamp(x, f.min, f.max);
+}
+
 /**
  * @param root     容器
  * @param schema   [{ key, label, type, min, max, step, options, hint }]
@@ -66,15 +82,17 @@ export function buildControls(root, schema, values, onChange) {
         b = h('input', { type: 'number', class: 'ctl-num', min: f.min, max: f.max, step, value: v, 'aria-label': f.label + ' 数值' });
         styleRange(a, v, f.min, f.max);
         a.addEventListener('input', () => {
-          b.value = a.value;
-          styleRange(a, Number(a.value), f.min, f.max);
-          emit(Number(a.value));
+          const x = normalizeNumeric(Number(a.value), f, step);
+          a.value = x;
+          b.value = x;
+          styleRange(a, x, f.min, f.max);
+          emit(x);
         });
         b.addEventListener('change', () => {
           const raw = b.value.trim();
           let x = raw ? Number(raw) : NaN;
           if (!Number.isFinite(x)) x = ref.current;
-          x = clamp(x, f.min, f.max);
+          x = normalizeNumeric(x, f, step);
           b.value = x;
           a.value = x;
           styleRange(a, x, f.min, f.max);

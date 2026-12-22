@@ -1,14 +1,14 @@
 # 特效实验室 · Effect Lab
 
-代码生成的 2D 俯视像素特效库,带网页预览与图集导出,可打包为单文件静态页。
+代码生成的 2D 俯视像素特效库，带网页预览与图集导出，可打包为单文件静态页。
 
 **在线使用:** <https://timeree.github.io/effect-lab/>
 
-全部特效由代码实时生成(无贴图),参数可调、逐帧可复现,适合独立游戏 / 像素游戏的项目符号、爆炸、法术等视觉素材。
+全部特效由代码实时生成（无贴图），参数可调、逐帧可复现，适合独立游戏 / 像素游戏的项目符号、爆炸、法术等视觉素材。
 
 ## 特性
 
-- **156 个特效,10 大分类**:光效、闪光、炮火、爆炸、冲击波、护盾、魔法、炮弹、通用、实验性
+- **157 个特效，10 大分类**：光效、闪光、炮火、爆炸、冲击波、护盾、魔法、炮弹、通用（含新增 `misc.clockwork`）、实验性
 - **实时预览**:逐帧播放 / 拖动 / 循环,网格 / 纯黑 / 地面 / 浅色四种背景,正常 / 加色两种混合
 - **参数可调**:每个特效带专属参数(颜色、数量、尺寸、强度……),实时生效并本地记忆
 - **确定性**:同一种子逐帧完全可复现,换种子即可得到不同变体
@@ -23,22 +23,23 @@
 
 ```bash
 npm install
-npm run dev      # 构建一次并打开 http://localhost:5173
+npm run dev      # 构建一次并启动 http://localhost:5173
 ```
 
-零运行时依赖,仅需 Node.js(开发依赖只有 esbuild,用于打包)。
+零运行时依赖，开发与构建需要 Node.js 22+（唯一开发依赖 esbuild）。
 
 ## 脚本
 
 | 命令 | 说明 |
 |---|---|
-| `npm run dev` | 构建一次,再启动本地预览服务器(端口默认 5173,可用 `node server.mjs 端口` 改) |
-| `npm start` | 只启动本地服务器(使用已提交的 `dist/` 产物) |
-| `npm test` | 核心 API 与 UI 调度回归:参数归一化、确定性、Surface 图元、列表滚动期暂停及视口外缓存释放 |
+| `npm run dev` | 构建一次，再启动本地预览服务器（端口默认 5173，可用 `node server.mjs 端口` 改） |
+| `npm start` | 只启动本地服务器（不重新构建） |
+| `npm test` | 核心、参数配置、单文件构建资源、UI 调度、播放器、导出、热度层、循环接缝和静态服务器回归 |
+| `npm run test:browser` | Chromium 浏览器回归：真实键盘/点击交互，以及多视口、触屏、弹窗焦点和动效状态 UX 检查；`browser-ux` 需先构建并启动 `node server.mjs 5199` |
 | `npm run check` | 回归校验:逐个特效检查定义合法性、可渲染性、确定性、循环无缝、参数鲁棒性 |
 | `npm run check:deep` | 独立测试全部特效参数边界，并检查连续循环端点 |
 | `npm run sheets` | 批量渲染图集到 `/tmp/pvfx-sheets`(可选 `--out --size --frames --scale --cols --bg --params`) |
-| `node tools/browser-stress.mjs` | Chromium 390px 触屏视口 + 4 倍 CPU 节流检查(默认滚动 120 秒，并检查分帧导出的响应性/一致性/取消；需先启动 `node server.mjs 5199`) |
+| `node tools/browser-stress.mjs` | Chromium 390×844 触屏视口 + 4 倍 CPU 节流检查（默认滚动 120 秒，并检查分帧导出的响应性/一致性/取消；需先启动 `node server.mjs 5199`） |
 | `npm run build` | 生成 `dist/`(线上双文件包)与单文件 `effect-lab.html` |
 
 ## 项目结构
@@ -76,7 +77,17 @@ effect-lab/
 │       └── dom.js           DOM 工具
 └── tools/
     ├── test-core.mjs         核心 API 回归测试
-    ├── check.mjs            回归校验
+    ├── test-check.mjs        特效配置与边界断言
+    ├── test-build.mjs        单文件资源完整性扫描回归
+    ├── test-ui.mjs           UI 调度与海报缓存回归
+    ├── test-player.mjs       播放器缓存与预取回归
+    ├── test-exporter.mjs     导出边界、清理与取消回归
+    ├── test-heat-layers.mjs  多热度层隔离回归
+    ├── test-effect-loops.mjs 连续时间循环接缝回归
+    ├── test-server.mjs      静态服务器绑定与路径回归
+    ├── test-ui-interactions.mjs Chromium UI 交互回归
+    ├── browser-ux.mjs        Chromium 多视口与 UX 检查
+    ├── check.mjs             全库回归校验
     ├── render-sheets.mjs    批量渲染图集
     ├── build.mjs            线上双文件包 + 单文件打包
     └── png.mjs              极简 PNG 编码器

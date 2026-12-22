@@ -27,5 +27,6 @@ import plasmaArc from './plasmaarc.js';
 import chainArc from './chainarc.js';
 import aurora from './aurora.js';
 import meteortrail from './meteortrail.js';
+import clockwork from './clockwork.js';
 
-export default [sparks, smoke, ember, electric, scan, dust, thrust, pickup, fire, splash, singularity, stardust, waterjet, tornado, windblade, poisoncloud, poisoned, frozen, stealth, stun, selected, telegraph, manifest, bullettime, plasmaArc, chainArc, aurora, meteortrail];
+export default [sparks, smoke, ember, electric, scan, dust, thrust, pickup, fire, splash, singularity, stardust, waterjet, tornado, windblade, poisoncloud, poisoned, frozen, stealth, stun, selected, telegraph, manifest, bullettime, plasmaArc, chainArc, aurora, meteortrail, clockwork];

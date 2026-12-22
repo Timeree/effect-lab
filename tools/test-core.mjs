@@ -102,6 +102,62 @@ for (const scale of [1, 2, 3]) {
   assert.deepEqual(inst.renderSheet(scale), referenceSheet(inst, scale), `图集 ${scale}x 最近邻放大必须逐像素一致`);
 }
 
+const bloomInput = (surface) => {
+  for (let y = 0; y < surface.h; y++) for (let x = 0; x < surface.w; x++) {
+    surface.addPx(x, y, (x + 1) / surface.w, (y + 1) / surface.h, 0.25, 1);
+  }
+};
+const hugeRadiusBloom = new Surface(4, 3), maxRadiusBloom = new Surface(4, 3);
+bloomInput(hugeRadiusBloom); bloomInput(maxRadiusBloom);
+hugeRadiusBloom.bloom(1_000, 0.5);
+maxRadiusBloom.bloom(4, 0.5);
+assert.deepEqual(hugeRadiusBloom.data, maxRadiusBloom.data, '泛光半径应限制在画布长边，避免无用的超大模糊窗口');
+assert.throws(() => new Surface(4, 3).bloom(Infinity, 1), RangeError, '泛光必须拒绝无限半径');
+assert.throws(() => new Surface(4, 3).bloom(NaN, 1), RangeError, '泛光必须拒绝 NaN 半径');
+assert.throws(() => new Surface(4, 3).bloom(1, Infinity), RangeError, '泛光必须拒绝无限强度');
+
+let fitRenderCalls = 0;
+const fitDef = defineEffect({
+  id: 'test.fit', name: '自动取景回归', category: 'misc',
+  params: { radius: 0.4 },
+  schema: [{ key: 'radius', label: '半径', type: 'range', min: 0.1, max: 1.5 }],
+  render(c) { fitRenderCalls++; c.s.disc(0, 0, c.p.radius, '#ffffff', 1, 0); },
+});
+const reconfiguredFit = createEffect(fitDef, { size: 64, radius: 0.4 });
+reconfiguredFit.configure({ radius: 1.4 });
+const freshFit = createEffect(fitDef, { size: 64, radius: 1.4 });
+assert.ok(freshFit.fit > 1, '大半径配置应触发自动取景');
+assert.equal(reconfiguredFit.fit, freshFit.fit, 'configure 后的自动取景必须与相同新配置的实例一致');
+assert.deepEqual(reconfiguredFit.snapshot(0).data, freshFit.snapshot(0).data, 'configure 后渲染应与新建实例逐像素一致');
+const beforeUnrelatedFitConfig = fitRenderCalls;
+reconfiguredFit.configure({ zoom: 0.5, speed: 2, repeat: 2, scale: 2, levels: 16, alphaLevels: 8, dither: 0.25 });
+assert.equal(fitRenderCalls, beforeUnrelatedFitConfig, '速度、导出与量化参数不应重新运行自动取景探针');
+const beforeSizeFitConfig = fitRenderCalls;
+createEffect(fitDef, { size: 96, radius: 1.4 });
+assert.ok(fitRenderCalls > beforeSizeFitConfig, '尺寸变化应重新量测自动取景');
+const beforeLoopFitConfig = fitRenderCalls;
+reconfiguredFit.configure({ loop: true });
+assert.ok(fitRenderCalls > beforeLoopFitConfig, '循环进度采样变化应重新量测自动取景');
+const noAutoFit = createEffect(fitDef, { size: 64, radius: 0.4 }, { fit: false });
+noAutoFit.configure({ radius: 1.4, size: 96 });
+assert.equal(noAutoFit.fit, 1, 'fit:false 在 configure 后仍应禁止自动取景探针');
+
+let oversizedSheetRenderCalls = 0;
+const oversizedSheetDef = defineEffect({
+  id: 'test.sheet-budget', name: '图集内存预算回归', category: 'misc', loop: true, bleed: true,
+  params: {}, schema: [], render() { oversizedSheetRenderCalls++; },
+});
+const oversizedSheet = createEffect(oversizedSheetDef, { size: 256, frames: 30, repeat: 8, scale: 8 }, { fit: false });
+assert.throws(
+  () => oversizedSheet.renderSheet(),
+    (error) => error instanceof RangeError
+    && error.message.includes('491520×2048')
+    && error.message.includes('4026531840 bytes')
+    && error.message.includes('134217728 bytes'),
+  '最大合法图集应在分配之前以尺寸和字节数超出 128 MiB 预算的错误失败',
+);
+assert.equal(oversizedSheetRenderCalls, 0, '超预算图集必须在渲染任何帧之前失败');
+
 assert.equal(fbm2(0.3, 0.7, 0), 0.5);
 assert.equal(pfbm2(0.3, 0.7, 3, 0), 0.5);
 assert.equal(ridged2(0.3, 0.7, 0), 0.5);

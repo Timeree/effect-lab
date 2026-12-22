@@ -3,12 +3,38 @@
 //   node tools/check.mjs light      # 只检查某个分类
 //   node tools/check.mjs --deep     # 逐参数上下界，检查浮点缓冲与热度场
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const { listEffects, createEffect, ADVANCED_KEYS } = await import(pathToFileURL(path.join(root, 'src/core/index.js')).href);
 await import(pathToFileURL(path.join(root, 'src/effects/index.js')).href);
 
+/** Return configuration mismatches so the CLI can report them as effect failures. */
+export function assertConfiguration(def, params, instance) {
+  const problems = [];
+  const expectedFrames = params.frames ?? (def.frames || 12);
+  const expectedRepeat = params.repeat ?? 1;
+  const expectedScale = params.scale ?? 1;
+  const [aspectW, aspectH] = def.aspect || [1, 1];
+  const aspectMax = Math.max(aspectW, aspectH);
+  const expectedW = Math.max(4, Math.round(((params.size ?? 64) * aspectW) / aspectMax));
+  const expectedH = Math.max(4, Math.round(((params.size ?? 64) * aspectH) / aspectMax));
+  const label = `参数 ${JSON.stringify(params)} 下`;
+
+  const check = (name, actual, expected) => {
+    if (actual !== expected) problems.push(`${label} ${name}未生效：期望 ${expected}，实际 ${actual}`);
+  };
+
+  check('帧数 ', instance.frames, expectedFrames);
+  check('重复次数 ', instance.repeat, expectedRepeat);
+  check('总帧数 ', instance.total, expectedFrames * expectedRepeat);
+  check('缩放 ', instance.adv?.scale, expectedScale);
+  check('画布宽度 ', instance.w, expectedW);
+  check('画布高度 ', instance.h, expectedH);
+  return problems;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 const onlyCat = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
 const deep = process.argv.includes('--deep');
 const effects = listEffects(onlyCat);
@@ -91,6 +117,7 @@ for (const def of effects) {
     // --- 参数鲁棒性：尺寸 / 帧数 / 缩放 / 重复 / 放大 ---
     for (const p of [{ size: 24, frames: 3 }, { size: 96, frames: 24, zoom: 1.5 }, { size: 48, repeat: 3, scale: 2 }]) {
       const alt = createEffect(def, p);
+      problems.push(...assertConfiguration(def, p, alt));
       const fr = renderAll(alt, p.size <= 48);
       if (fr.every((f) => f.count === 0)) problems.push(`参数 ${JSON.stringify(p)} 下渲染为空`);
     }
@@ -157,3 +184,4 @@ for (const r of rows) {
 console.log(`\n共 ${rows.length} 个特效，${failed} 个有问题`);
 if (deep) console.log(`逐参数边界：${boundaryCases} 组（24px / 5 帧，逐帧检查 RGBA 与热度场有限值）`);
 process.exit(failed ? 1 : 0);
+}

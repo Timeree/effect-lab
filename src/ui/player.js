@@ -21,6 +21,8 @@ export class Player {
     this.cacheOn = false;
     this.gen = 0;
     this.prefetchId = 0;
+    this.prefetchUsesIdle = false;
+    this.prefetchToken = 0;
     this.running = false;
     this.raf = 0;
 
@@ -33,6 +35,11 @@ export class Player {
       if (this.inst && !this.inst.loop) this.restart(); // 单次特效：点击重播
     });
     new ResizeObserver(() => this.fit()).observe(wrap);
+    document.addEventListener('visibilitychange', () => {
+      this.last = 0;
+      if (document.hidden) this._cancelPrefetch();
+      else if (this.running && !this.playing && this.cacheOn && this.inst && !this.inst.aim.active) this._prefetch(this.gen);
+    });
   }
 
   /** 开始 / 停止帧循环（弹窗关闭后完全停掉，不占 CPU） */
@@ -74,8 +81,17 @@ export class Player {
   _resetCache() {
     this.cache.length = 0;
     this.gen++;
-    if (this.prefetchId && window.cancelIdleCallback) window.cancelIdleCallback(this.prefetchId);
+    this._cancelPrefetch();
+  }
+
+  _cancelPrefetch() {
+    this.prefetchToken++;
+    if (this.prefetchId) {
+      if (this.prefetchUsesIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.prefetchId);
+      else if (!this.prefetchUsesIdle) clearTimeout(this.prefetchId);
+    }
     this.prefetchId = 0;
+    this.prefetchUsesIdle = false;
   }
 
   restart() { this.frame = 0; this.acc = 0; this.hold = 0; this.playing = true; this.dirty = true; }
@@ -171,7 +187,7 @@ export class Player {
       this._paint(this.frame);
       this.onFrame(this.frame, inst);
       // 暂停时把缺失的帧空闲预渲染，之后拖动时间轴 / 单帧步进几乎瞬间完成
-      if (!this.playing && this.cacheOn && !this.prefetchId) this._prefetch(this.gen);
+      if (!this.playing && this.cacheOn && !inst.aim.active && !document.hidden && !this.prefetchId) this._prefetch(this.gen);
     }
     if (this.running) this.raf = requestAnimationFrame((t) => this._tick(t));
   }
@@ -190,15 +206,27 @@ export class Player {
   }
 
   _prefetch(gen) {
-    if (gen !== this.gen || this.playing || !this.inst) { this.prefetchId = 0; return; }
-    const total = this.inst.frames;
+    const inst = this.inst;
+    if (gen !== this.gen || this.playing || !inst || inst.aim.active || document.hidden || this.prefetchId) return;
     let next = -1;
-    for (let f = 0; f < total; f++) if (!this.cache[f]) { next = f; break; }
-    if (next < 0) { this.prefetchId = 0; return; }
-    const fr = this.inst.renderFrame(next);
-    this.cache[next] = new Uint8ClampedArray(fr.data);
-    this.prefetchId = window.requestIdleCallback
-      ? window.requestIdleCallback(() => { this.prefetchId = 0; this._prefetch(gen); }, { timeout: 700 })
-      : setTimeout(() => { this.prefetchId = 0; this._prefetch(gen); }, 80);
+    for (let f = 0; f < inst.frames; f++) if (!this.cache[f]) { next = f; break; }
+    if (next < 0) return;
+    const token = ++this.prefetchToken;
+    const run = () => {
+      if (token !== this.prefetchToken) return;
+      this.prefetchId = 0;
+      this.prefetchUsesIdle = false;
+      if (gen !== this.gen || this.playing || this.inst !== inst || inst.aim.active || document.hidden) return;
+      next = -1;
+      for (let f = 0; f < inst.frames; f++) if (!this.cache[f]) { next = f; break; }
+      if (next < 0) return;
+      const fr = inst.renderFrame(next);
+      this.cache[next] = new Uint8ClampedArray(fr.data);
+      this._prefetch(gen);
+    };
+    this.prefetchUsesIdle = !!window.requestIdleCallback;
+    this.prefetchId = this.prefetchUsesIdle
+      ? window.requestIdleCallback(run, { timeout: 700 })
+      : setTimeout(run, 80);
   }
 }

@@ -27,21 +27,21 @@ export class SheetView {
     this.frame = 0;
 
     canvas.addEventListener('click', (e) => {
-      if (!this.inst) return;
+      if (!this.inst || this.done < this.inst.total) return;
       const r = canvas.getBoundingClientRect();
       const f = Math.floor((e.clientX - r.left) / (this.inst.w * this.k));
       if (f >= 0 && f < this.inst.total) onSeek(f % this.inst.frames);
     });
     canvas.addEventListener('keydown', (e) => {
-      if (!this.inst) return;
+      if (!['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation(); // 不要同时触发全局播放器逐帧快捷键
+      if (!this.inst || this.done < this.inst.total) return;
       let frame = this.frame;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') frame--;
       else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') frame++;
       else if (e.key === 'Home') frame = 0;
       else if (e.key === 'End') frame = this.inst.frames - 1;
-      else return;
-      e.preventDefault();
-      e.stopPropagation(); // 不要同时触发全局播放器逐帧快捷键
       onSeek(Math.max(0, Math.min(this.inst.frames - 1, frame)));
     });
     new ResizeObserver(() => this._layout()).observe(scroll);
@@ -51,6 +51,25 @@ export class SheetView {
     this._invalidate();
     this.def = def;
     this.params = { ...params };
+    // The old atlas belongs to the previous definition/parameters. Keep it
+    // visible only as inert pixels until the replacement can be rendered.
+    this.inst = null;
+    this.done = 0;
+    this.frame = 0;
+    this.canvas.setAttribute('aria-disabled', 'true');
+    this.canvas.setAttribute('tabindex', '-1');
+    this.canvas.setAttribute('aria-valuemin', '1');
+    this.canvas.setAttribute('aria-valuemax', '1');
+    this.canvas.setAttribute('aria-valuenow', '1');
+    this.canvas.setAttribute('aria-valuetext', '图集正在更新');
+    this.canvas.width = 0;
+    this.canvas.height = 0;
+    this.canvas.style.width = '0px';
+    this.canvas.style.height = '0px';
+    this.cursor.style.width = '0px';
+    this.cursor.style.height = '0px';
+    this.scroll.scrollLeft = 0;
+    if (this.onInfo) this.onInfo('');
     this.schedule(180);
   }
 
@@ -83,9 +102,14 @@ export class SheetView {
     // 图集预览只是缩略演示：限制尺寸并跳过自动取景探针
     const inst = createEffect(this.def, { ...this.params, size: Math.min(this.params.size, PREVIEW_SIZE) }, { fit: false });
     this.inst = inst;
-    this.canvas.setAttribute('aria-disabled', 'false');
+    this.token++;
+    this.done = 0;
+    this.canvas.setAttribute('tabindex', '-1');
+    this.canvas.setAttribute('aria-disabled', 'true');
     this.canvas.setAttribute('aria-valuemin', '1');
     this.canvas.setAttribute('aria-valuemax', String(inst.frames));
+    this.canvas.setAttribute('aria-valuenow', '1');
+    this.canvas.setAttribute('aria-valuetext', '图集正在生成');
     const { w, h, total } = inst;
     if (this.canvas.width !== w * total || this.canvas.height !== h) {
       this.canvas.width = w * total;
@@ -102,8 +126,6 @@ export class SheetView {
     if (this.onInfo) this.onInfo(this.info);
     this._layout();
 
-    this.token++;
-    this.done = 0;
     this._paint(this.token);
   }
 
@@ -118,8 +140,17 @@ export class SheetView {
       this.ctx.putImageData(this.frameImage, this.done * w, 0);
       this.done++;
     }
+    if (this.done >= total) {
+      this.canvas.setAttribute('tabindex', '0');
+      this.canvas.setAttribute('aria-disabled', 'false');
+      this.setCursor(this.frame);
+      return;
+    }
     if (this.done < total) {
-      const next = () => this._paint(token);
+      const next = () => {
+        this.paintTimer = 0;
+        this._paint(token);
+      };
       this.paintUsesIdle = !!window.requestIdleCallback;
       this.paintTimer = this.paintUsesIdle
         ? window.requestIdleCallback(next, { timeout: 500 })
@@ -132,7 +163,9 @@ export class SheetView {
     this.def = null;
     this.params = null;
     this.inst = null;
+    this.done = 0;
     this.canvas.setAttribute('aria-disabled', 'true');
+    this.canvas.setAttribute('tabindex', '-1');
     if (this.canvas.width) this.canvas.width = 0;
     if (this.canvas.height) this.canvas.height = 0;
     if (this.onInfo) this.onInfo('');
@@ -176,8 +209,10 @@ export class SheetView {
   setCursor(frame) {
     this.frame = frame;
     if (!this.inst) return;
-    this.canvas.setAttribute('aria-valuenow', String(frame + 1));
-    this.canvas.setAttribute('aria-valuetext', `第 ${frame + 1} 帧，共 ${this.inst.frames} 帧`);
+    if (this.done >= this.inst.total) {
+      this.canvas.setAttribute('aria-valuenow', String(frame + 1));
+      this.canvas.setAttribute('aria-valuetext', `第 ${frame + 1} 帧，共 ${this.inst.frames} 帧`);
+    }
     const { w, h } = this.inst;
     const fw = w * this.k;
     const s = this.cursor.style;

@@ -21,6 +21,7 @@ const FIT_PROBE = 40; // 探针长边像素数（越小量测越快）
 const FIT_FRAMES = 4; // 探针最多采样几帧
 let FIT_PROBING = false; // 防止量测时递归再次量测
 const FIT_CACHE = new Map(); // 同一组参数只需量测一次
+const MAX_RENDER_SHEET_BYTES = 128 * 1024 * 1024; // renderSheet 单次 RGBA 输出缓冲上限：128 MiB
 /** 一次性爆发型分类播完一轮后停在末帧的秒数（开火/闪光很短，爆炸/冲击波留长一点） */
 const HOLD_BY_CATEGORY = { flash: 0.2, muzzle: 0.2, explosion: 1, shockwave: 1 };
 
@@ -200,13 +201,12 @@ export class EffectInstance {
       if (f.max !== undefined) val = Math.min(f.max, val);
       A[f.key] = f.type === 'int' ? Math.round(val) : val;
     }
-    this._setup(true);
+    this._setup();
     return this;
   }
 
-  _setup(reuseFit = false) {
+  _setup() {
     const A = this.adv, def = this.def;
-    const prevFit = this.fit;
     const m = Math.max(def.aspect[0], def.aspect[1]);
     this.w = Math.max(4, Math.round((A.size * def.aspect[0]) / m));
     this.h = Math.max(4, Math.round((A.size * def.aspect[1]) / m));
@@ -228,8 +228,8 @@ export class EffectInstance {
     this.ctx = new Context(this);
     if (def.init) def.init(this.ctx);
     // 自动取景：内容超出画面时拉远视野，保证不会被截断（声明 bleed 的特效除外）
-    // 拖动参数时复用上一次的取景比例，避免每次 configure 都跑昂贵的探针渲染
-    this.fit = (reuseFit && prevFit) ? prevFit : this._measureFit();
+    // configure 也按输入配置查缓存：构图参数改变会重新测量，无关高级参数直接命中缓存。
+    this.fit = this._measureFit();
     if (this.fit > 1) this.surface.setZoom(A.zoom / this.fit);
   }
 
@@ -239,10 +239,20 @@ export class EffectInstance {
    * 声明 bleed 的特效（满屏闪光、横贯画面的光束、飞过画面的弹道等）不参与。
    */
   _measureFit() {
-    if (this.def.bleed || FIT_PROBING || (this.opts && this.opts.fit === false)) return 1;
-    const key = `${this.def.id}|${this.frames}|${this.seed}|${this.adv.bloom}|${JSON.stringify(this.p)}`;
+    const key = `${this.def.id}|${this.w}x${this.h}|${this.frames}|${this.loop ? 1 : 0}|${this.seed}|${this.adv.bloom}|${JSON.stringify(this.p)}`;
+    // Global cache 会定期淘汰旧条目；当前实例的同一构图配置仍可直接复用，避免
+    // 调整缩放、重复、量化等无关参数时因为淘汰而重新跑探针。
+    if (this._fitKey === key && this.fit !== undefined) return this.fit;
+    if (FIT_PROBING) return 1;
+    if (this.def.bleed || (this.opts && this.opts.fit === false)) {
+      this._fitKey = key;
+      return 1;
+    }
     const cached = FIT_CACHE.get(key);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      this._fitKey = key;
+      return cached;
+    }
     const long = FIT_PROBE;
     const prop = Math.max(this.w, this.h);
     const pw = Math.max(8, Math.round((long * this.w) / prop));
@@ -293,6 +303,7 @@ export class EffectInstance {
     const fit = Math.min(FIT_MAX, Math.max(1, need));
     if (FIT_CACHE.size > 400) FIT_CACHE.clear();
     FIT_CACHE.set(key, fit);
+    this._fitKey = key;
     return fit;
   }
 
@@ -336,16 +347,23 @@ export class EffectInstance {
     return { w, h, data };
   }
 
-  /** 渲染整张横向图集；scale 为每个像素的整数放大倍数 */
+  /** 渲染整张横向图集；scale 为每个像素的整数放大倍数，RGBA 缓冲超过 128 MiB 时抛出 RangeError。 */
   renderSheet(scale = this.adv.scale) {
     const k = Math.max(1, Math.round(scale));
     const fw = this.w * k, fh = this.h * k, n = this.total;
-    const data = new Uint8ClampedArray(fw * n * fh * 4);
+    const sheetW = fw * n, bytes = sheetW * fh * 4;
+    if (!Number.isSafeInteger(sheetW) || !Number.isSafeInteger(fh) || !Number.isSafeInteger(bytes)) {
+      throw new RangeError(`图集尺寸或字节数超出安全整数范围：${sheetW}×${fh}，${bytes} bytes`);
+    }
+    if (bytes > MAX_RENDER_SHEET_BYTES) {
+      throw new RangeError(`图集尺寸 ${sheetW}×${fh} 需要 ${bytes} bytes，超过 renderSheet 上限 ${MAX_RENDER_SHEET_BYTES} bytes`);
+    }
+    const data = new Uint8ClampedArray(bytes);
     for (let f = 0; f < n; f++) {
       const fr = this.renderFrame(f).data;
       blitScaledFrame(fr, this.w, this.h, k, data, fw * n, f * fw);
     }
-    return { w: fw * n, h: fh, data };
+    return { w: sheetW, h: fh, data };
   }
 
   /** 导出用元数据 */

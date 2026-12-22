@@ -378,10 +378,12 @@ export class Surface {
 
   // ---------- 后期 ----------
 
-  /** 泛光：把模糊后的画面按 strength 叠回自身 */
+  /** 泛光：把模糊后的画面按 strength 叠回自身；半径限制在画布尺度内，参数必须有限 */
   bloom(radius, strength) {
-    const r = Math.max(1, Math.round(radius));
     const { w, h, data } = this;
+    if (!Number.isFinite(radius) || !Number.isFinite(strength)) throw new RangeError('泛光半径和强度必须是有限数');
+    // 超过画布长边后只是重复边缘采样，不再增加空间细节；限制窗口也避免无界循环。
+    const r = Math.min(Math.max(1, Math.round(radius)), Math.max(w, h));
     const n = w * h * 4;
     if (!this._b1) { this._b1 = new Float32Array(n); this._b2 = new Float32Array(n); }
     boxH(data, this._b1, w, h, r);

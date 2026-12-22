@@ -46,6 +46,7 @@ export default defineEffect({
     if (pool > 0.01) {
       heatOrb(s, 0, 0.5, 0.3, 1.0 * pool, 0.5);
       s.emit(fireRamp(core), true, 0.9);
+      s.clearHeat();
       s.glow(0, 0.5, 0.36, col, 0.22 * pool, 2);
     }
     // 熔渣团：暗红烟团（覆盖）+ 炽热辉光（加色）+ 热度

@@ -11,8 +11,12 @@
   },
   "homepage": "https://timeree.github.io/effect-lab/",
   "bugs": "https://github.com/Timeree/effect-lab/issues",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "test": "node tools/test-core.mjs && node tools/test-ui.mjs",
+    "test": "node tools/test-core.mjs && node tools/test-check.mjs && node tools/test-build.mjs && node tools/test-ui.mjs && node tools/test-player.mjs && node tools/test-exporter.mjs && node tools/test-heat-layers.mjs && node tools/test-effect-loops.mjs && node tools/test-server.mjs",
+    "test:browser": "node tools/test-ui-interactions.mjs && node tools/browser-ux.mjs",
     "dev": "node tools/build.mjs && node server.mjs",
     "start": "node server.mjs",
     "check": "node tools/check.mjs",

@@ -14,6 +14,8 @@ const THUMB = 96; // 缩略图渲染长边（桌面）
 const THUMB_COARSE = 48; // 触屏缩略图降低单帧主线程峰值
 const THUMB_SLOW = 64; // 桌面重特效的低分辨率档
 const THUMB_SLOW_COARSE = 32; // 触屏重特效再降一档
+// 4x CPU-throttled stress runs show expensive first frames at the 48px touch size.
+const SLOW_THUMB_IDS = new Set(['light.rays', 'exp.114', 'exp.116', 'exp.132']);
 // 精灵表帧数上限：特效最多 28 帧，直接全量出帧，不再等距抽帧。
 // 抽帧会让动作一跳一跳（28 帧砍到 12 帧尤其明显），而整张表只上传一次，
 // 多十几帧的贴图成本可以忽略。幅宽上限只是防止 canvas 过大。
@@ -64,11 +66,7 @@ export class EffectList {
     this.reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
     if (this.motionQuery) {
-      const onMotionPreference = (e) => {
-        this.reduceMotion = e.matches;
-        this._kick();
-        this._pumpSoon();
-      };
+      const onMotionPreference = (e) => this._setReduceMotion(e.matches);
       if (this.motionQuery.addEventListener) this.motionQuery.addEventListener('change', onMotionPreference);
       else if (this.motionQuery.addListener) this.motionQuery.addListener(onMotionPreference);
     }
@@ -117,15 +115,7 @@ export class EffectList {
       this._kick();
       // 停手后把预渲染重新唤醒（同时刷新要为哪些卡出海报）
       clearTimeout(this.wakeId);
-      this.wakeId = setTimeout(() => {
-        if (this.paused) return;
-        this.dirty = true;
-        this._pick();
-        this._kick0();
-        // Render posters through the idle queue; a single heavy card can
-        // exceed the whole interaction budget, so avoid a synchronous batch.
-        this._pump();
-      }, SCROLL_QUIET + 20);
+      this.wakeId = setTimeout(() => this._onScrollQuiet(), SCROLL_QUIET + 20);
     }, { passive: true });
   }
 
@@ -166,7 +156,9 @@ export class EffectList {
         class: 'card' + (i < 30 ? ' rise' : ''),
         tabindex: 0,
         'data-id': def.id,
-        'aria-label': `${def.name}（${cat ? cat.name : def.category}）`,
+        'aria-label': `${def.name}（${cat ? cat.name : def.category}），按 Enter 或空格打开预览`,
+        'aria-haspopup': 'dialog',
+        'aria-keyshortcuts': 'Enter Space',
         style: `--d:${i < 24 ? i * 12 : 0}ms`,
         onclick: open,
         onkeydown: (e) => {
@@ -246,6 +238,7 @@ export class EffectList {
   /** 确保实例与画布尺寸就绪（不改动画布已有像素） */
   _ensure(r) {
     if (r.inst) return true;
+    if (!r.slow && SLOW_THUMB_IDS.has(r.def.id)) r.slow = true;
     const size = r.slow ? this.slowThumb : this.thumb;
     r.inst = createEffect(r.def, { ...this.getParams(r.def.id), size }, { fit: false });
     r.size = size;
@@ -274,9 +267,10 @@ export class EffectList {
       // Start from a likely-content frame and extend the candidate scan over
       // later idle callbacks. One callback renders at most one frame.
       const order = inst.loop ? [0, 0.25, 0.5, 0.75, 0.4, 0.9, 0.1] : [0.45, 0.6, 0.3, 0.75, 0.15, 0.9, 0.05];
-      const frames = n <= 4 ? Array.from({ length: n }, (_, i) => i)
-        : order.map((k) => Math.round((n - 1) * k))
-          .filter((v, i, a) => a.indexOf(v) === i);
+      const frames = this.motion === false || this.reduceMotion === true ? [n - 1]
+        : n <= 4 ? Array.from({ length: n }, (_, i) => i)
+          : order.map((k) => Math.round((n - 1) * k))
+            .filter((v, i, a) => a.indexOf(v) === i);
       r.posterProbe = { frames, next: 0, bestCoverage: -1, spent: 0 };
     }
 
@@ -401,18 +395,9 @@ export class EffectList {
     r.lo0 = lo;
     r.playTotal = hi - lo + 1;
 
-    // 单次特效的停帧：取"余晖还看得见"的最后一帧，而不是最亮的爆点，
-    // 也不是几乎全黑的尾帧。停在爆点会像画面卡住抽搐；停在快散尽的尾帧
-    // 又会让卡片黑掉一整秒。取内容 >= 峰值 25% 的最后一帧最稳。
-    let hold = hi;
-    if (cov) {
-      let peak = 0;
-      for (let i = lo; i <= hi; i++) if (cov[i] > peak) peak = cov[i];
-      const need = peak * 0.25;
-      hold = lo;
-      for (let i = lo; i <= hi; i++) if (cov[i] >= need) hold = i;
-    }
-    r.holdAt = hold;
+    // 单次特效自然播完后停在播放范围的真正末帧；透明尾帧也允许，
+    // 不能用覆盖度阈值回退到中途代表帧，造成停顿时像卡住了一半。
+    r.holdAt = total - 1;
     // 单次特效播完后静置一会儿再重播：默认 hold 是 0，直接接下一轮就成了鬼畜闪烁
     r.rest = r.inst.loop ? 0 : Math.max(r.inst.hold || 0, SINGLE_HOLD);
     r.frameCov = null;
@@ -522,14 +507,60 @@ export class EffectList {
     r.star.setAttribute('aria-pressed', String(!!on));
   }
 
-  pause() { this.paused = true; this._kick(); }
+  pause() {
+    this.paused = true;
+    for (const r of this.rows) {
+      r.frameAt = 0;
+      r.holdUntil = 0;
+    }
+    this._kick();
+  }
   resume() { this.paused = false; this._kick(); this._pump(); }
+
+  _setReduceMotion(on) {
+    const wasReduced = this.reduceMotion;
+    this.reduceMotion = !!on;
+    if (this.reduceMotion) this._freezeRows();
+    else if (wasReduced && this.motion) this._restartRows();
+    this._kick();
+    this._pumpSoon();
+  }
 
   /** 关闭后列表只保留静态帧，完全停止动画运算 */
   setMotion(on) {
+    const wasOn = this.motion;
     this.motion = !!on;
+    if (!this.motion || this.reduceMotion) this._freezeRows();
+    else if (!wasOn) this._restartRows();
     this._kick();
     this._pump();
+  }
+
+  _freezeRows() {
+    for (const r of this.rows) {
+      r.frameAt = 0;
+      r.holdUntil = 0;
+      if (r.sheet && !r.rebuilding && r.sheetDone >= r.sheetTotal) {
+        r.frame = r.sheetTotal - 1;
+        this._blit(r);
+        continue;
+      }
+
+      r.poster = false;
+      r.posterProbe = null;
+      r.posterFrame = undefined;
+      r.ctx.clearRect(0, 0, r.canvas.width, r.canvas.height);
+    }
+  }
+
+  _restartRows() {
+    for (const r of this.rows) {
+      if (!r.sheet || r.rebuilding || r.sheetDone < r.sheetTotal) continue;
+      r.frame = r.lo0;
+      r.frameAt = 0;
+      r.holdUntil = 0;
+      this._blit(r);
+    }
   }
 
   /**
@@ -571,7 +602,7 @@ export class EffectList {
         if (!this.pickId) {
           this.pickId = setTimeout(() => {
             this.pickId = 0;
-            if (this.paused || !this.motion) return;
+            if (this.paused || !this.motion || this.reduceMotion) return;
             this._pick();
             this._kick0();
           }, PICK_MS);
@@ -587,7 +618,7 @@ export class EffectList {
   }
 
   _kick0() {
-    const need = !this.paused && !document.hidden && this.motion && this.vis.length > 0;
+    const need = !this.paused && !document.hidden && this.motion && !this.reduceMotion && this.vis.length > 0;
     if (need && !this.raf) {
       this.raf = requestAnimationFrame((t) => this._tick(t));
     } else if (!need && this.raf) {
@@ -601,7 +632,7 @@ export class EffectList {
   }
 
   _schedule() {
-    if (!this.paused && !document.hidden && this.motion && this.vis.length) {
+    if (!this.paused && !document.hidden && this.motion && !this.reduceMotion && this.vis.length) {
       if (!this.raf) this.raf = requestAnimationFrame((t) => this._tick(t));
     } else {
       this.raf = 0;
@@ -620,6 +651,15 @@ export class EffectList {
   /** 滚动中请求预渲染：先记下来，等滚动停下再真正排队 */
   _pumpSoon() {
     this.dirty = true;
+    this._pump();
+  }
+
+  _onScrollQuiet() {
+    if (this.paused) return;
+    this.dirty = true;
+    this._kick();
+    // Render posters through the idle queue; a single heavy card can
+    // exceed the whole interaction budget, so avoid a synchronous batch.
     this._pump();
   }
 

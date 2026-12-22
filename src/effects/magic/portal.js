@@ -30,9 +30,10 @@ export default defineEffect({
   render(c) {
     const { s, t, p, noise } = c;
     const col = c.color('color'), core = c.color('core'), col2 = c.color('color2');
-    const R = p.radius, arms = Math.max(1, Math.round(p.arms)), P = 4, flow = t * 2;
+    const R = p.radius, arms = Math.max(1, Math.round(p.arms)), P = 4;
+    const cycleT = t % 1, flow = cycleT * P;
     const fr = c.rngAt(c.frame * 31 + 7);
-    const spin = t * TAU;
+    const spin = cycleT * TAU;
     // 色带：暗紫 → 洋红旋臂 → 主色 → 少量白芯，压低白芯占比避免糊成一团
     const rf = ramp([
       [0, scale(col2, 0.22), 0],
@@ -72,7 +73,7 @@ export default defineEffect({
     }
     // 沿旋臂流动的能量微粒：由内向外螺旋涌出，两端淡出 → 无缝
     for (const m of c.motes) {
-      const u = fract(t * m.sp + m.ph);
+      const u = fract(cycleT * m.sp + m.ph);
       const rr = R * (0.08 + 0.9 * u);
       const a = m.wob * TAU + (1 - rr / R) * p.swirl * 1.5 + spin;
       const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
