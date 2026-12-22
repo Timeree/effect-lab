@@ -37,18 +37,114 @@ const testsTransparentLastFrame = hasTransparentLastFrame(restEffect);
 
 fs.mkdirSync('/tmp/opencode', { recursive: true });
 const output = fs.mkdtempSync('/tmp/opencode/effectlab-ux-');
-const port = 9700 + process.pid % 1000;
+const profile = path.join(output, 'profile');
+const activePortFile = path.join(profile, 'DevToolsActivePort');
 const chrome = spawn(process.env.CHROMIUM || 'chromium', [
   '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
-  `--remote-debugging-port=${port}`, `--user-data-dir=${path.join(output, 'profile')}`, 'about:blank',
-], { stdio: 'ignore' });
+  '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank',
+], { stdio: ['ignore', 'pipe', 'pipe'] });
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const chromeStartupTimeout = 20_000;
+const chromeStartupDeadline = Date.now() + chromeStartupTimeout;
+const chromeOutputLimit = 4096;
+const captureChromeOutput = (stream) => {
+  let captured = '';
+  stream?.setEncoding('utf8');
+  stream?.on('data', (chunk) => { captured = (captured + chunk).slice(-chromeOutputLimit); });
+  return () => captured;
+};
+const chromeStdout = captureChromeOutput(chrome.stdout);
+const chromeStderr = captureChromeOutput(chrome.stderr);
+let chromeSpawnError;
+let chromeExit;
+chrome.on('error', (error) => { chromeSpawnError = error; });
+chrome.on('exit', (code, signal) => { chromeExit = { code, signal }; });
+const chromeDiagnostics = () => ({
+  stdout: chromeStdout(),
+  stderr: chromeStderr(),
+  spawnError: chromeSpawnError?.message,
+  exit: chromeExit,
+});
+const chromeDiagnosticText = () => JSON.stringify(chromeDiagnostics());
 const pending = new Map();
 const exceptions = [];
 const checkpoints = [];
 const behavioralFailures = [];
 let ws, sequence = 0, stage = '启动 Chromium';
+
+async function waitForChromePort() {
+  let activePortProblem;
+  while (Date.now() < chromeStartupDeadline) {
+    if (chromeSpawnError) {
+      throw new Error(`Chromium 启动错误：${chromeSpawnError.message}；诊断=${chromeDiagnosticText()}`);
+    }
+    if (chromeExit) {
+      throw new Error(`Chromium 在 CDP 就绪前退出（code=${chromeExit.code}, signal=${chromeExit.signal}）；诊断=${chromeDiagnosticText()}`);
+    }
+    try {
+      const contents = fs.readFileSync(activePortFile, 'utf8');
+      const portText = contents.split(/\r?\n/, 1)[0].trim();
+      const actualPort = Number(portText);
+      if (Number.isInteger(actualPort) && actualPort > 0 && actualPort <= 65535) return actualPort;
+      activePortProblem = `DevToolsActivePort 首行不是有效端口：${JSON.stringify(portText)}`;
+    } catch (error) {
+      if (error.code !== 'ENOENT') activePortProblem = `读取 DevToolsActivePort 失败：${error.message}`;
+    }
+    await delay(Math.min(100, Math.max(1, chromeStartupDeadline - Date.now())));
+  }
+  throw new Error(`等待 Chromium CDP 启动超时（${chromeStartupTimeout}ms，文件=${activePortFile}${activePortProblem ? `，${activePortProblem}` : ''}）；诊断=${chromeDiagnosticText()}`);
+}
+
+async function waitForChromePage(port) {
+  let lastError;
+  const endpoint = `http://127.0.0.1:${port}/json/list`;
+  while (Date.now() < chromeStartupDeadline) {
+    if (chromeSpawnError) {
+      throw new Error(`Chromium 启动错误：${chromeSpawnError.message}；诊断=${chromeDiagnosticText()}`);
+    }
+    if (chromeExit) {
+      throw new Error(`Chromium 在 CDP page target 就绪前退出（code=${chromeExit.code}, signal=${chromeExit.signal}）；诊断=${chromeDiagnosticText()}`);
+    }
+    try {
+      const remaining = Math.max(1, chromeStartupDeadline - Date.now());
+      const response = await fetch(endpoint, { signal: AbortSignal.timeout(Math.min(1000, remaining)) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const tabs = await response.json();
+      const page = tabs.find((tab) => tab.type === 'page');
+      if (page) return page;
+      lastError = 'CDP 尚未报告 page target';
+    } catch (error) {
+      lastError = error.message;
+    }
+    await delay(Math.min(100, Math.max(1, chromeStartupDeadline - Date.now())));
+  }
+  throw new Error(`Chromium CDP 端口 ${port} 在 ${chromeStartupTimeout}ms 内未提供 page target${lastError ? `（最后错误：${lastError}）` : ''}；诊断=${chromeDiagnosticText()}`);
+}
+
+async function connectToChrome(url) {
+  const connectionError = (reason) => new Error(`Chromium CDP WebSocket 启动失败（${url}）：${reason}；诊断=${chromeDiagnosticText()}`);
+  const remaining = chromeStartupDeadline - Date.now();
+  if (remaining <= 0) throw connectionError(`启动总时限已到（${chromeStartupTimeout}ms）`);
+  try {
+    ws = new WebSocket(url);
+  } catch (error) {
+    throw connectionError(error.message);
+  }
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      callback(value);
+    };
+    const timer = setTimeout(() => finish(reject, connectionError(`启动总时限已到（${chromeStartupTimeout}ms）`)), remaining);
+    ws.onopen = () => finish(resolve);
+    ws.onerror = (event) => finish(reject, connectionError(event.message || event.error?.message || '收到 WebSocket error 事件'));
+    ws.onclose = (event) => finish(reject, connectionError(`连接打开前关闭（code=${event.code}${event.reason ? `, reason=${event.reason}` : ''}）`));
+  });
+}
 
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
@@ -147,16 +243,10 @@ async function reportSnapshot() {
 
 try {
   let page;
-  for (let attempt = 0; attempt < Math.ceil(timeout / 100); attempt++) {
-    try {
-      const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-      page = tabs.find((tab) => tab.type === 'page');
-      if (page) break;
-    } catch {}
-    await delay(100);
-  }
-  assert.ok(page, `Chromium CDP 端口不可用：${port}`);
-  ws = new WebSocket(page.webSocketDebuggerUrl);
+  const port = await waitForChromePort();
+  page = await waitForChromePage(port);
+  assert.ok(page.webSocketDebuggerUrl, `Chromium CDP page target 缺少 WebSocket 地址（端口=${port}）`);
+  await connectToChrome(page.webSocketDebuggerUrl);
   ws.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.id && pending.has(message.id)) {
@@ -168,7 +258,6 @@ try {
       exceptions.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     }
   };
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   await send('Runtime.enable');
   await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -491,6 +580,7 @@ try {
     page: await reportSnapshot(),
     exceptions,
     behavioralFailures,
+    chromeDiagnostics: chromeDiagnostics(),
     checkpoints,
     effectCountFromSourceRegistry: effectCount,
     restEffect: restEffect?.id,

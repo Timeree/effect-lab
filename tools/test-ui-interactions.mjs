@@ -10,11 +10,14 @@ const temp = fs.mkdtempSync(path.join('/tmp/opencode', 'effectlab-ui-'));
 let chromePort = 0;
 const chromeProfile = path.join(temp, 'profile');
 const server = http.createServer();
-let browser, ws;
+let browser, ws, browserClosed;
 let sequence = 0;
 const pending = new Map();
 const exceptions = [];
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const browserStderrLimit = 16 * 1024;
+let browserStderr = '';
+let browserSpawnError, browserExit;
 const exporterStub = `
   let downloads = 0;
   let pending = 0;
@@ -107,18 +110,65 @@ try {
   browser = spawn(process.env.CHROMIUM || 'chromium', [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run',
     '--remote-debugging-port=0', `--user-data-dir=${chromeProfile}`, 'about:blank',
-  ], { stdio: 'ignore' });
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  browser.stderr.setEncoding('utf8');
+  browser.stderr.on('data', (chunk) => {
+    browserStderr = (browserStderr + chunk).slice(-browserStderrLimit);
+  });
+  browser.once('error', (error) => { browserSpawnError = error; });
+  browser.once('exit', (code, signal) => { browserExit = { code, signal }; });
+  browserClosed = new Promise((resolve) => {
+    browser.once('close', (code, signal) => {
+      browserExit ??= { code, signal };
+      resolve();
+    });
+  });
+  const browserHasStopped = () => browserSpawnError || browserExit || browser.exitCode !== null || browser.signalCode !== null;
+  const browserStatus = () => {
+    if (browserSpawnError) return `spawn error: ${browserSpawnError.message}`;
+    const exit = browserExit || (browser.exitCode !== null || browser.signalCode !== null
+      ? { code: browser.exitCode, signal: browser.signalCode }
+      : null);
+    return exit ? `exit code=${exit.code ?? 'unknown'}, signal=${exit.signal ?? 'none'}` : `running (pid=${browser.pid ?? 'unknown'})`;
+  };
+  const browserStartupError = (reason, lastProbeError) => [
+    `Chromium ${reason}`,
+    `Child exit status: ${browserStatus()}`,
+    `stderr tail (up to ${browserStderrLimit} characters):\n${browserStderr.trimEnd() || '(empty)'}`,
+    ...(lastProbeError ? [`Last DevTools probe error: ${lastProbeError.message || String(lastProbeError)}`] : []),
+  ].join('\n');
   let page;
-  for (let attempt = 0; attempt < 100; attempt++) {
+  const browserStartupTimeout = 20_000;
+  const browserStartupDeadline = Date.now() + browserStartupTimeout;
+  let lastProbeError;
+  while (!page && Date.now() < browserStartupDeadline) {
+    if (browserHasStopped()) {
+      await browserClosed;
+      throw new Error(browserStartupError('exited before the DevTools endpoint became available', lastProbeError));
+    }
     try {
-      chromePort = Number((await fs.promises.readFile(path.join(chromeProfile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]);
-      const tabs = await (await fetch(`http://127.0.0.1:${chromePort}/json/list`)).json();
+      const activePort = await fs.promises.readFile(path.join(chromeProfile, 'DevToolsActivePort'), 'utf8');
+      chromePort = Number(activePort.split(/\r?\n/, 1)[0]);
+      assert.ok(Number.isInteger(chromePort) && chromePort > 0 && chromePort <= 65535, 'Chromium DevToolsActivePort contains an invalid port');
+      const response = await fetch(`http://127.0.0.1:${chromePort}/json/list`, {
+        signal: AbortSignal.timeout(Math.max(1, Math.min(1000, browserStartupDeadline - Date.now()))),
+      });
+      assert.ok(response.ok, `Chromium /json/list returned HTTP ${response.status}`);
+      const tabs = await response.json();
       page = tabs.find((tab) => tab.type === 'page');
-      if (page) break;
-    } catch {}
-    await pause(50);
+    } catch (error) {
+      lastProbeError = error;
+    }
+    if (!page && browserHasStopped()) {
+      await browserClosed;
+      throw new Error(browserStartupError('exited before the DevTools endpoint became available', lastProbeError));
+    }
+    if (!page) await pause(Math.min(100, Math.max(0, browserStartupDeadline - Date.now())));
   }
-  assert.ok(page, 'Chromium DevTools endpoint did not start');
+  if (!page) {
+    if (browserHasStopped()) await browserClosed;
+    throw new Error(browserStartupError(`DevTools endpoint did not start within ${browserStartupTimeout}ms`, lastProbeError));
+  }
 
   ws = new WebSocket(page.webSocketDebuggerUrl);
   ws.onmessage = ({ data }) => {
@@ -452,11 +502,8 @@ try {
 } finally {
   ws?.close();
   if (browser) {
-    if (browser.exitCode === null) {
-      const exited = new Promise((resolve) => browser.once('exit', resolve));
-      browser.kill();
-      await exited;
-    }
+    if (!browserSpawnError && !browserExit && browser.exitCode === null && browser.signalCode === null) browser.kill();
+    if (browserClosed) await browserClosed;
   }
   server.close();
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
