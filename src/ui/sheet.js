@@ -1,6 +1,6 @@
 // 图集预览：把逐帧横向排开的图集画出来，点击某一帧可跳转。
 // 空闲时分批渲染，每帧只计算一次，直接写到各轮对应的位置。
-import { ADVANCED_SCHEMA, clamp, createEffect } from '../core/index.js';
+import { ADVANCED_SCHEMA, clamp, createEffect, frameSize } from '../core/index.js';
 
 const PREVIEW_SIZE = 40; // 图集预览的渲染尺寸（导出不受影响）
 const SIZE_SCHEMA = ADVANCED_SCHEMA.find(f => f.key === 'size');
@@ -166,11 +166,9 @@ export class SheetView {
   }
 
   _updateInfo() {
-    const [aw, ah] = this.def.aspect;
-    const size = outputSize(this.params);
-    const side = v => Math.max(4, Math.round(size * v / Math.max(aw, ah))) * this.inst.adv.scale;
-    const { total } = this.inst;
-    this.info = `PNG ${side(aw) * total}×${side(ah)} px · ${total} 帧`;
+    const { w, h } = frameSize(this.def, outputSize(this.params));
+    const { total, adv } = this.inst;
+    this.info = `PNG ${w * adv.scale * total}×${h * adv.scale} px · ${total} 帧`;
     if (this.onInfo) this.onInfo(this.info);
   }
 

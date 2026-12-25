@@ -7,7 +7,7 @@
 //   · 保留全帧，仅在精灵表幅宽超过 4096 时抽帧；
 //   · 预渲染跑在 requestIdleCallback 里，滚动 / 弹窗 / 页面隐藏时完全让路；
 //   · IntersectionObserver 维护候选范围，停下滚动后再更新位置和卡片选择。
-import { createEffect, CATEGORY_MAP } from '../core/index.js';
+import { createEffect, frameSize, CATEGORY_MAP } from '../core/index.js';
 import { h, icon } from './dom.js';
 
 const THUMB = 96; // 缩略图渲染长边（桌面）
@@ -185,7 +185,10 @@ export class EffectList {
 
     const frag = document.createDocumentFragment();
     defs.forEach((def) => {
-      const canvas = h('canvas');
+      // 挂入网格前就确定固有尺寸，避免每张首帧把默认 300×150 改小，引起整页重排。
+      const size = SLOW_THUMB_IDS.has(def.id) ? this.slowThumb : this.thumb;
+      const { w: width, h: height } = frameSize(def, size);
+      const canvas = h('canvas', { width, height });
       const params = this.getParams(def.id);
       const [prefix, ...suffix] = def.id.split('.');
       const cat = CATEGORY_MAP.get(def.category);

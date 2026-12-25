@@ -251,6 +251,7 @@ kbd {
 }
 .card {
   min-width: 0;
+  contain: layout;
   display: flex;
   flex-direction: column;
   cursor: pointer;

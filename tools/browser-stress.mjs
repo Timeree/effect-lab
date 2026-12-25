@@ -186,10 +186,11 @@ async function run() {
     snapshot.missingVisiblePosters = await evaluate('__fxList.rows.filter(r => r.anim && !r.poster).length');
     const { metrics } = await send('Performance.getMetrics');
     snapshot.heapBytes = metrics.find((entry) => entry.name === 'JSHeapUsedSize')?.value;
+    snapshot.layoutCount = metrics.find((entry) => entry.name === 'LayoutCount')?.value;
     samples.push(snapshot);
     console.log(JSON.stringify({ stage, heapMB: +(snapshot.heapBytes / 1048576).toFixed(1), sheets: snapshot.sheets,
       sheetMB: +(snapshot.sheetBytes / 1048576).toFixed(1), rendersDuringScroll: snapshot.rendersDuringScroll,
-      missingVisiblePosters: snapshot.missingVisiblePosters, longTasks: snapshot.longTasks.length,
+      missingVisiblePosters: snapshot.missingVisiblePosters, longTasks: snapshot.longTasks.length, layoutCount: snapshot.layoutCount,
       uiTaskMaxMs: Object.fromEntries(Object.entries(snapshot.uiTaskCosts).map(([name, value]) => [name, +value.max.toFixed(1)])) }));
     return snapshot;
   };

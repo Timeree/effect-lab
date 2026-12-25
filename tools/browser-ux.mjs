@@ -326,6 +326,23 @@ try {
   await waitFor(`document.querySelectorAll('#list .card').length === ${effectCount}`, '恢复全库列表');
   check('分类可经键盘聚焦、激活且重建后保留焦点', categoryFocus);
 
+  stage = '离屏卡片首次进入视口';
+  const initialThumb = await evaluate(`(() => {
+    const r = __fxList.byId.get('exp.116');
+    const size = [r.canvas.width, r.canvas.height];
+    const lazy = !r.inst && !r.image && !r.sheet;
+    r.el.scrollIntoView({block:'center'});
+    return {size, lazy};
+  })()`);
+  assert.ok(initialThumb.lazy, '离屏卡应只预留画布尺寸，不提前创建特效和像素缓冲');
+  await waitFor(`__fxList.byId.get('exp.116').poster`, '滚动停止后生成首张海报');
+  const renderedSize = await evaluate(`(() => {
+    const {canvas} = __fxList.byId.get('exp.116');
+    return [canvas.width, canvas.height];
+  })()`);
+  assert.deepEqual(initialThumb.size, renderedSize, '卡片首张海报不应修改画布固有尺寸，导致网格重排');
+  check(stage, initialThumb);
+
   stage = '320/390/768/1440 多视口布局';
   const viewports = [];
   for (const width of [320, 390, 768, 1440]) {

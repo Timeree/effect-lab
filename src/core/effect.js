@@ -41,6 +41,13 @@ export const ADVANCED_SCHEMA = [
   { key: 'bloom', label: '泛光', type: 'range', min: 0, max: 1, step: 0.01, hint: '柔和辉光强度' },
 ];
 
+/** 按长边算出单帧尺寸，允许列表在创建特效实例之前确定画布大小。 */
+export function frameSize(def, size) {
+  const [aw, ah] = def.aspect;
+  const m = Math.max(aw, ah);
+  return { w: Math.max(4, Math.round(size * aw / m)), h: Math.max(4, Math.round(size * ah / m)) };
+}
+
 /** 按最终输出尺寸校验，必须在渲染和分配像素缓冲前调用。 */
 function scaledLayout(inst, scale, sheet = false) {
   if (!Number.isFinite(scale)) throw new RangeError('放大倍数 scale 必须是有限数');
@@ -224,9 +231,9 @@ export class EffectInstance {
 
   _setup() {
     const A = this.adv, def = this.def;
-    const m = Math.max(def.aspect[0], def.aspect[1]);
-    this.w = Math.max(4, Math.round((A.size * def.aspect[0]) / m));
-    this.h = Math.max(4, Math.round((A.size * def.aspect[1]) / m));
+    const { w, h } = frameSize(def, A.size);
+    this.w = w;
+    this.h = h;
     this.frames = Math.max(1, A.frames);
     this.repeat = Math.max(1, A.repeat);
     this.total = this.frames * this.repeat;
