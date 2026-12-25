@@ -151,18 +151,40 @@ export class Surface {
 
   /** 圆环：radius 为中心半径，width 为环宽，soft 为环内柔化比例（1 = 完全平滑） */
   ring(x, y, radius, width, col, alpha = 1, soft = 1, additive = true) {
+    this._band(x, y, radius, width, col, alpha, soft, additive);
+  }
+
+  /** 圆弧：a0→a1 为弧度（屏幕坐标，顺时针为正） */
+  arc(x, y, radius, width, a0, a1, col, alpha = 1, soft = 0.6, additive = true) {
+    this._band(x, y, radius, width, col, alpha, soft, additive, a0, a1 - a0);
+  }
+
+  // 逐行裁剪到外圆，跳过内圆空区。边界保守取整，仍由原距离公式决定覆盖率。
+  _band(x, y, radius, width, col, alpha, soft, additive, a0, span) {
     col = rgb(col);
     const cx = this.X(x), cy = this.Y(y), R = radius * this.unit, hw = (width * this.unit) / 2;
     if (hw <= 0) return;
-    const x0 = Math.max(0, Math.floor(cx - R - hw)), x1 = Math.min(this.w - 1, Math.ceil(cx + R + hw));
     const y0 = Math.max(0, Math.floor(cy - R - hw)), y1 = Math.min(this.h - 1, Math.ceil(cy + R + hw));
-    const ihw = 1 / hw;
+    const ihw = 1 / hw, outer2 = (R + hw) ** 2, inner2 = Math.max(0, R - hw) ** 2;
     for (let py = y0; py <= y1; py++) {
       const dy = py + 0.5 - cy;
+      if (dy * dy > outer2) continue;
+      const outer = Math.sqrt(outer2 - dy * dy), inner = Math.sqrt(Math.max(0, inner2 - dy * dy));
+      const x0 = Math.max(0, Math.floor(cx - outer)), x1 = Math.min(this.w - 1, Math.ceil(cx + outer));
+      const skip = Math.max(x0, Math.ceil(cx - inner)), resume = Math.floor(cx + inner);
       for (let px = x0; px <= x1; px++) {
+        if (px === skip && resume > px) {
+          if (resume > x1) break;
+          px = resume;
+        }
         const dx = px + 0.5 - cx;
         const k = 1 - Math.abs(Math.sqrt(dx * dx + dy * dy) - R) * ihw;
         if (k <= 0) continue;
+        if (a0 !== undefined) {
+          let da = (Math.atan2(dy, dx) - a0) % (2 * Math.PI);
+          if (da < 0) da += 2 * Math.PI;
+          if (da > span) continue;
+        }
         const v = soft > 0 ? smoothstep(0, soft, k) : 1;
         this.putPx(px, py, col, v * alpha, additive);
       }
@@ -182,8 +204,15 @@ export class Surface {
     const minX = Math.max(0, Math.floor(Math.min(ax, bx) - pad)), maxX = Math.min(this.w - 1, Math.ceil(Math.max(ax, bx) + pad));
     const minY = Math.max(0, Math.floor(Math.min(ay, by) - pad)), maxY = Math.min(this.h - 1, Math.ceil(Math.max(ay, by) + pad));
     const seg = [0, 0], ihw = 1 / hw;
+    // 长斜线的矩形包围盒大半为空。用无限长带的水平截距裁到胶囊两端的包围盒内。
+    const clip = maxX - minX > 12 && Math.abs(by - ay) > 8;
+    const slope = clip ? (bx - ax) / (by - ay) : 0;
+    const reach = hw * Math.sqrt(1 + slope * slope);
     for (let py = minY; py <= maxY; py++) {
-      for (let px = minX; px <= maxX; px++) {
+      const mid = ax + (py + 0.5 - ay) * slope;
+      const left = clip ? Math.max(minX, Math.floor(mid - reach)) : minX;
+      const right = clip ? Math.min(maxX, Math.ceil(mid + reach)) : maxX;
+      for (let px = left; px <= right; px++) {
         sdSegment(px + 0.5, py + 0.5, ax, ay, bx, by, seg);
         const k = 1 - seg[0] * ihw;
         if (k <= 0) continue;
@@ -248,26 +277,26 @@ export class Surface {
     }
   }
 
-  /** 圆弧：a0→a1 为弧度（屏幕坐标，顺时针为正），soft 为环内柔化比例 */
-  arc(x, y, radius, width, a0, a1, col, alpha = 1, soft = 0.6, additive = true) {
+  /** 实心三角形，顶点为 [x,y]。统一从上向下求交，像素中心左闭右开，共边只着色一次。 */
+  triangle(a, b, c, col, alpha = 1, additive = false) {
+    if (alpha <= 0) return;
+    if (a[1] > b[1]) [a, b] = [b, a];
+    if (b[1] > c[1]) [b, c] = [c, b];
+    if (a[1] > b[1]) [a, b] = [b, a];
+    const ax = this.X(a[0]), bx = this.X(b[0]), cx = this.X(c[0]);
+    const ay = this.Y(a[1]), by = this.Y(b[1]), cy = this.Y(c[1]);
+    const y0 = Math.max(0, Math.ceil(ay - 0.5)), y1 = Math.min(this.h, Math.ceil(cy - 0.5));
+    if (y0 >= y1 || (bx - ax) * (cy - ay) === (cx - ax) * (by - ay)) return;
     col = rgb(col);
-    const cx = this.X(x), cy = this.Y(y), R = radius * this.unit, hw = (width * this.unit) / 2;
-    if (hw <= 0) return;
-    const x0 = Math.max(0, Math.floor(cx - R - hw)), x1 = Math.min(this.w - 1, Math.ceil(cx + R + hw));
-    const y0 = Math.max(0, Math.floor(cy - R - hw)), y1 = Math.min(this.h - 1, Math.ceil(cy + R + hw));
-    const span = a1 - a0, ihw = 1 / hw, TWO_PI = Math.PI * 2;
-    for (let py = y0; py <= y1; py++) {
-      const dy = py + 0.5 - cy;
-      for (let px = x0; px <= x1; px++) {
-        const dx = px + 0.5 - cx;
-        const k = 1 - Math.abs(Math.sqrt(dx * dx + dy * dy) - R) * ihw;
-        if (k <= 0) continue;
-        let da = (Math.atan2(dy, dx) - a0) % TWO_PI;
-        if (da < 0) da += TWO_PI;
-        if (da > span) continue;
-        const v = soft > 0 ? smoothstep(0, soft, k) : 1;
-        this.putPx(px, py, col, v * alpha, additive);
-      }
+    const ac = (cx - ax) / (cy - ay);
+    const ab = by > ay ? (bx - ax) / (by - ay) : 0;
+    const bc = cy > by ? (cx - bx) / (cy - by) : 0;
+    for (let py = y0; py < y1; py++) {
+      const y = py + 0.5, u = ax + (y - ay) * ac;
+      const v = y < by ? ax + (y - ay) * ab : bx + (y - by) * bc;
+      const left = Math.max(0, Math.ceil(Math.min(u, v) - 0.5));
+      const right = Math.min(this.w, Math.ceil(Math.max(u, v) - 0.5));
+      for (let px = left; px < right; px++) this.putPx(px, py, col, alpha, additive);
     }
   }
 

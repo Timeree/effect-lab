@@ -54,7 +54,10 @@ test('exp.116 只渲染一轮，按帧写入各轮，完成后才可跳转', t =
   const ref = createEffect(nebula, { ...params, size: 40 }, { fit: false });
   const cycle = Array.from({ length: 30 }, (_, i) => ref.snapshot(i).data);
   for (let i = 0; i < 240; i++) assert.deepEqual(pixels[i], cycle[i % 30], `第 ${i + 1} 帧`);
-  click(233); press('ArrowRight'); press('End'); press('Home');
+  click(233);
+  assert.equal(view.cursor.style.left, `${233 * view.cellWidth}px`, '点击第八轮不跳回第一轮');
+  press('ArrowRight'); press('End'); press('Home');
+  assert.equal(view.cursor.style.left, `${210 * view.cellWidth}px`, '按 Home 回本轮第一帧');
   assert.deepEqual(seeks, [23, 24, 29, 0]);
   assert.deepEqual([attrs['aria-disabled'], attrs.tabindex], ['false', '0']);
 });
@@ -85,6 +88,26 @@ test('输出提示显示放大并重复后的 PNG 图集尺寸', t => {
   view.set(disc, params);
   finish();
   assert.match(canvas.info, /960×192/);
+});
+
+test('仅调导出倍率时，保留绘制进度、外部取景和已完成的选帧', t => {
+  const { view, canvas, pixels, step, finish, idle, attrs } = setup(t);
+  const fit = createEffect(disc, params).fit;
+  assert.ok(fit > 1);
+  const render = t.mock.method(disc, 'render');
+  view.set(disc, params, fit);
+  step();
+  const zoom = view.inst.surface.zoom;
+  view.set(disc, { ...params, scale: 2 }, fit);
+  assert.equal(view.done, 2);
+  assert.equal(view.inst.surface.zoom, zoom);
+  assert.match(canvas.info, /640×128/);
+  finish();
+  for (const frame of pixels) assert.deepEqual(frame, pixels[0]);
+  view.setCursor(3);
+  view.set(disc, { ...params, scale: 4 }, fit);
+  assert.match(canvas.info, /1280×256/);
+  assert.deepEqual([render.mock.callCount(), idle.size, attrs['aria-valuenow'], attrs['aria-disabled']], [5, 0, '4', 'false']);
 });
 
 test('暂停调参后保留播放器已同步的光标', t => {

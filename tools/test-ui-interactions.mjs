@@ -266,6 +266,29 @@ try {
   ]`), [false, true, 'false', 'btn-view'], 'Escape dismisses only the view menu and returns focus to its trigger');
   await pressKey('Escape');
   assert.equal(await evaluate(`document.querySelector('#modal').classList.contains('hidden')`), true, 'next Escape closes the dialog');
+  assert.deepEqual(await evaluate(`(() => {
+    const $ = q => document.querySelector(q);
+    const card = $('#list .card'), initial = card.querySelector('.card-details');
+    const count = card.querySelector('.card-frames').textContent;
+    card.click();
+    const slider = $('#adv-params input[aria-label="导出放大"]');
+    slider.value = '2'; slider.dispatchEvent(new Event('input'));
+    $('#btn-close').click();
+    const unchanged = initial.isConnected;
+    card.click();
+    const color = $('#fx-params input[type="color"]');
+    color.value = '#ffaa33'; color.dispatchEvent(new Event('input'));
+    $('#btn-close').click();
+    const sample = card.querySelector('.card-palette span').style.backgroundColor;
+    card.click();
+    const edits = [...document.querySelectorAll('#modal .ctl.modified')].length;
+    $('#fx-params .modified .ctl-label').click();
+    const remaining = [...document.querySelectorAll('#modal .ctl.modified')].length;
+    const settings = __fxList.getParams(card.dataset.id);
+    $('#btn-reset').click(); $('#btn-close').click();
+    return [count, unchanged, sample, edits, remaining, settings.scale, settings.frames, initial.isConnected];
+  })()`), [(frameCount - 1) + ' 帧', true, 'rgb(255, 170, 51)', 3, 2, 2, frameCount - 1, false],
+  'cards reflect color/frame edits; export-only changes keep the card and modified parameters reset individually');
 
   const searches = await evaluate(`(async () => {
     const search = document.querySelector('#search'), filter = document.querySelector('#filter-playback');
@@ -360,6 +383,11 @@ try {
     await pause(25);
   }
   assert.equal(await evaluate(`document.querySelector('#sheet').getAttribute('aria-disabled')`), 'false', 'completed sheet is keyboard-operable');
+  await clickAt('#sheet-ruler span:nth-child(4)');
+  assert.deepEqual(await evaluate(`new Promise(resolve => requestAnimationFrame(() => resolve([
+    __fxSheet.frame, document.querySelector('#sheet-ruler .current')?.textContent,
+    document.querySelector('#btn-play').ariaLabel
+  ])))`), [3, '04', '播放'], 'clicking a frame number pauses and seeks to the corresponding cell');
 
   // The focus trap must use actual tabbability, not just layout boxes: closed
   // details descendants can retain client rects while refusing focus in Chromium.
@@ -488,6 +516,12 @@ try {
     return { number:number.value, slider:slider.value, state:__fxList.getParams('exp.116').arms };
   })()`);
   assert.deepEqual(intSync, { number: '6', slider: '6', state: 6 }, 'fractional integer edits round and synchronize all sources');
+  await evaluate(`document.querySelector('#modal [aria-label="旋臂数 数值"]').closest('.ctl').querySelector('.ctl-label').focus()`);
+  await pressKey('Enter');
+  assert.deepEqual(await evaluate(`[
+    document.activeElement.ariaLabel, document.activeElement.value, __fxList.getParams('exp.116').arms,
+    document.querySelector('#modal [aria-label="旋臂数 数值"]').value
+  ]`), ['旋臂数', '3', 3, '3'], 'keyboard reset restores the default value, slider, input and focus');
 
   await clickAt('#btn-random');
   const seedLabel = await evaluate(`(() => {
@@ -610,7 +644,13 @@ try {
   assert.deepEqual([snapshot.initialFit, snapshot.stripFit], [snapshot.expected.fit, snapshot.expected.fit], 'filmstrip inherits framing on open and edit');
   assert.deepEqual(snapshot.actual, snapshot.expected, 'sheet uses a normally framed snapshot isolated from subsequent edits');
   assert.equal(snapshot.progress, '取消导出 · 1/' + snapshot.total, 'cancellable sheet progress includes repeated frames');
+  const progressState = () => evaluate(`(() => {
+    const button = document.querySelector('#btn-export');
+    return [button.ariaBusy, button.style.getPropertyValue('--progress')];
+  })()`);
+  assert.deepEqual(await progressState(), ['true', (100 / snapshot.total) + '%']);
   await clickAt('#btn-export');
+  assert.deepEqual(await progressState(), [null, ''], 'cancel clears the visible progress bar');
   assert.deepEqual(await evaluate(`__exportTest.finish()`), [true], 'sheet export was aborted before encoding finished');
   assert.deepEqual(await evaluate(`({ label:document.querySelector('#btn-export span').textContent, downloads:__exportTest.downloads, pending:__exportTest.pending, toast:document.querySelector('#toast').textContent })`),
     { label:'导出图集', downloads:0, pending:0, toast:'正在取消图集导出…' }, 'sheet export cancellation settles without download or stale UI');

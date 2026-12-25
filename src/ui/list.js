@@ -16,7 +16,7 @@ const THUMB_SLOW = 64; // 桌面重特效的低分辨率档
 const THUMB_SLOW_COARSE = 32; // 触屏重特效再降一档
 // 4x CPU-throttled stress runs show expensive first frames at the 48px touch size.
 const SLOW_THUMB_IDS = new Set(['light.rays', 'exp.114', 'exp.116', 'exp.132']);
-// 精灵表帧数上限：特效最多 28 帧，直接全量出帧，不再等距抽帧。
+// 精灵表帧数上限：特效最多 30 帧，直接全量出帧，不再等距抽帧。
 // 抽帧会让动作一跳一跳（28 帧砍到 12 帧尤其明显），而整张表只上传一次，
 // 多十几帧的贴图成本可以忽略。幅宽上限只是防止 canvas 过大。
 const MAX_SHEET_FRAMES = 30;
@@ -61,6 +61,22 @@ function posterOrder(a, b) {
   return Number(b.anim) - Number(a.anim)
     || Number(isSlowThumb(a)) - Number(isSlowThumb(b))
     || a.top - b.top;
+}
+
+// 色样取自用户当前的参数，而不是从缩略图采样；即便末帧透明也能辨认配色。
+function cardDetails(def, params) {
+  const palette = h('span', { class: 'card-palette' });
+  for (const f of def.schema.filter(f => f.type === 'color').slice(0, 3)) {
+    const value = params[f.key];
+    const sample = h('span', { title: `${f.label} ${value}` });
+    sample.style.backgroundColor = value;
+    palette.append(sample);
+  }
+  return h('div', { class: 'card-details' },
+    h('span', { class: 'card-mode' }, icon(def.loop ? 'loop' : 'once'), def.loop ? '循环' : '单次'),
+    h('span', { class: 'card-frames', text: `${params.frames} 帧` }),
+    def.interactive && h('span', { class: 'card-aim', title: '支持指针交互' }, icon('target')),
+    palette);
 }
 
 export class EffectList {
@@ -162,7 +178,7 @@ export class EffectList {
     this.buildCursor = 0;
 
     if (!defs.length) {
-      this.root.replaceChildren(h('div', { class: 'empty', text: '没有匹配的特效' }));
+      this.root.replaceChildren(h('div', { class: 'empty' }, icon('search'), '没有匹配的特效'));
       this._kick();
       return;
     }
@@ -170,6 +186,8 @@ export class EffectList {
     const frag = document.createDocumentFragment();
     defs.forEach((def) => {
       const canvas = h('canvas');
+      const params = this.getParams(def.id);
+      const [prefix, ...suffix] = def.id.split('.');
       const cat = CATEGORY_MAP.get(def.category);
       const open = () => this.onOpen(def.id);
       const star = h('button', {
@@ -184,7 +202,7 @@ export class EffectList {
         class: 'card',
         tabindex: 0,
         'data-id': def.id,
-        'aria-label': `${def.name}（${cat ? cat.name : def.category}），按 Enter 或空格打开预览`,
+        'aria-label': `${def.name}（${cat ? cat.name : def.category}${def.interactive ? '，可交互' : ''}），按 Enter 或空格打开预览`,
         'aria-haspopup': 'dialog',
         'aria-keyshortcuts': 'Enter Space',
         onclick: open,
@@ -197,8 +215,8 @@ export class EffectList {
         h('div', { class: 'card-meta' },
           // 实验项的编号已在下方 ID 中显示。标题保留中文名，完整名称仍可搜索和朗读。
           h('span', { class: 'card-name', text: def.name.replace(/^GID-\d+\s+/, ''), title: def.name }), star,
-          h('span', { class: 'card-sub mono', text: def.id, title: def.id }),
-          h('span', { class: 'card-mode', text: def.loop ? '循环' : '单次' })));
+          h('span', { class: 'card-sub mono', title: def.id }, prefix, suffix.length ? '.' : '', h('wbr'), suffix.join('.')),
+          cardDetails(def, params)));
 
       const r = {
         def, el, star, canvas, ctx: canvas.getContext('2d', { alpha: true }),
@@ -526,6 +544,7 @@ export class EffectList {
   refresh(id) {
     const r = this.byId.get(id);
     if (!r) return;
+    r.el.querySelector('.card-details').replaceWith(cardDetails(r.def, this.getParams(id)));
     this._resetInst(r);
     r.slow = false;
     this._pump();

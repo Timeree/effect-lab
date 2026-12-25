@@ -4,6 +4,28 @@ import test from 'node:test';
 import { createEffect } from '../src/core/index.js';
 import meteorTrail from '../src/effects/misc/meteortrail.js';
 import energyShell from '../src/effects/projectile/energyshell.js';
+import experimental from '../src/effects/experimental/index.js';
+
+test('GID-141～150 注册、种子变体、单次收尾与交互取消', () => {
+  for (let n = 141; n <= 150; n++) {
+    const def = experimental.find(d => d.id === `exp.${n}`);
+    assert.ok(def?.name.startsWith(`GID-${n} `));
+    assert.equal(def.category, 'experimental');
+    const inst = createEffect(def), changed = createEffect(def, { seed: 777 });
+    const frame = Math.floor(inst.frames * 0.44), original = inst.snapshot(frame).data;
+    assert.notDeepEqual(original, changed.snapshot(frame).data, `${def.id} 更换种子必须改变像素`);
+    if (def.interactive) {
+      Object.assign(inst.aim, { active: true, x: -0.75, y: 0.52, angle: 2.53 });
+      assert.notDeepEqual(original, inst.renderFrame(frame).data, `${def.id} 必须响应瞄准`);
+      inst.aim.active = false;
+      assert.deepEqual(original, inst.renderFrame(frame).data, `${def.id} 取消瞄准后回到原画面`);
+    }
+    if (!def.loop) assert.ok(inst.renderFrame(inst.frames - 1).data.every(v => !v), `${def.id} 末帧完全透明`);
+    else for (let f = 0; f < inst.frames; f++) {
+      assert.ok(inst.renderFrame(f).data.some((v,i) => i % 4 === 3 && v > 0), `${def.id} 循环中不能有空帧`);
+    }
+  }
+});
 
 for (const key of ['angle', 'length']) {
   test(`流星雨 ${key} 从默认值微调一格可见变化`, () => {

@@ -8,3 +8,4 @@ export * from './flares.js';
 export * from './cosmos.js';
 export * from './field.js';
 export * from './shell.js';
+export * from './facets.js';

@@ -8,17 +8,30 @@
 
 ## 特性
 
-- **157 个特效，10 大分类**：光效、闪光、炮火、爆炸、冲击波、护盾、魔法、炮弹、通用（含新增 `misc.clockwork`）、实验性
+- **167 个特效，10 大分类**：光效、闪光、炮火、爆炸、冲击波、护盾、魔法、炮弹、通用、实验性（40 项）
 - **实时预览**:逐帧播放 / 拖动 / 循环,网格 / 纯黑 / 地面 / 浅色四种背景,正常 / 加色两种混合
-- **参数可调**:每个特效带专属参数(颜色、数量、尺寸、强度……),实时生效并本地记忆
+- **参数可调**：颜色、数量、尺寸、强度等参数实时生效并在本地记忆。修改后点击冰蓝色参数名可单独恢复默认值，折叠栏的小方块表示其中有改动。
 - **后台渲染**：大尺寸和高开销预览、暂停补帧及较大的 PNG 导出使用 Web Worker。浏览器不支持时自动回到主线程路径，保留相同尺寸、帧数和取景。
 - **确定性**:同一种子逐帧完全可复现,换种子即可得到不同变体
 - **收藏与随机**:一键收藏常用特效,或随机打开一个特效找灵感
-- **石墨色工作台**：桌面常驻分类栏，窄屏横滑切换；卡片下方可收藏，支持循环/单次筛选、按名称/分类排序、键盘导航、触屏操作与减少动态偏好。
+- **石墨色工作台**：桌面常驻分类栏，窄屏横滑切换。卡片显示完整 ID、帧数、前三种参数色样和交互标记。支持循环/单次筛选、按名称/分类排序、键盘导航、触屏操作与减少动态偏好。
 - **键盘操作**:`/` 搜索、`M` 开关列表动效、`Space` 播放、`←/→` 逐帧；聚焦图集可用方向键、`Home/End` 选帧，另有 `F` 收藏、`B` 切背景、`Esc` 关闭
 - **一键导出**:横向逐帧 PNG 图集 / 当前帧 PNG / JSON 元数据,支持批量导出整个分类
 - **像素后处理**:色阶量化、有序抖动、泛光,导出即得像素画风格
 - **单文件分发**:`npm run build` 同时产出线上双文件包与 `effect-lab.html`,双击即可离线打开
+
+## 新增实验性特效 · GID-141～150
+
+在「实验性」分类按默认顺序浏览时，新编号排在最前面。也可以在搜索框输入名称、`exp.143` 或 `GID-143`。预览画布上的四角标记指示画布范围，不会进入 PNG。点击胶片或下方帧号即可暂停选帧；点击重复图集中的某一轮，会在该轮内逐帧查看。
+
+| 循环 | 单次 |
+| --- | --- |
+| [141 霜棱星冕](https://timeree.github.io/effect-lab/#exp.141) · 冰晶棱面逆向交错 | [145 磁轨裂炮](https://timeree.github.io/effect-lab/#exp.145) · 指针瞄准、双轨充能 |
+| [142 烬羽天翔](https://timeree.github.io/effect-lab/#exp.142) · 飞羽振翅、三束尾焰 | [146 天罚落剑](https://timeree.github.io/effect-lab/#exp.146) · 剑翼展开、触地冲击 |
+| [143 虚界魔瞳](https://timeree.github.io/effect-lab/#exp.143) · 竖瞳追踪指针、眨眼 | [148 赤月断空](https://timeree.github.io/effect-lab/#exp.148) · 双刃斩裂月轮 |
+| [144 潮生双鲤](https://timeree.github.io/effect-lab/#exp.144) · 双鲤摆尾追逐 | [150 星陨连爆](https://timeree.github.io/effect-lab/#exp.150) · 落点预警、流星连击 |
+| [147 冥蝶幻舞](https://timeree.github.io/effect-lab/#exp.147) · 收展双翼、尾突飘动 | |
+| [149 雷狱囚笼](https://timeree.github.io/effect-lab/#exp.149) · 八极旋转、电弧放电 | |
 
 ## 快速开始
 
@@ -72,7 +85,7 @@ effect-lab/
 │   │   ├── shockwave/ shield/ magic/ projectile/ misc/
 │   │   └── experimental/    实验性特效(GID 编号)
 │   └── ui/                  网页界面
-│       ├── theme.css        极简暗夜主题(唯一样式源)
+│       ├── theme.css        石墨色工作台(唯一样式源)
 │       ├── entry.js         单一脚本入口（页面 / Worker）
 │       ├── app.js           页面状态、列表、弹窗、事件
 │       ├── worker-client.js 后台任务、进度、取消与降级
@@ -85,6 +98,7 @@ effect-lab/
 │       └── dom.js           DOM 工具
 └── tools/
     ├── test-core.mjs         核心 API 回归测试
+    ├── test-raster.mjs       三角形共边与线段、圆环、圆弧裁剪对照
     ├── test-bloom.mjs        泛光滑窗 Float32 一致性
     ├── test-periodic-noise.mjs 周期噪声缓存精度与确定性
     ├── test-check.mjs        特效配置与边界断言
@@ -144,6 +158,8 @@ export default defineEffect({
 
 - `Surface.ellipse(x, y, rx, ry, color, alpha, soft, additive, rotation)` 绘制可旋转椭圆。
 - `Surface.polyline(points, width, color, alpha, additive, closed, soft)` 绘制开放或闭合折线。
+- `Surface.triangle(a, b, c, color, alpha, additive)` 绘制实心三角形，顶点使用 `[x, y]`，支持不同绕序和画布裁剪。共享边按像素中心左闭右开归属，拼接加色时不会重复点亮。
+- `src/effects/_tools/facets.js` 提供 `facet()`（明暗分面，可偏折脊线）和 `ribbon()`（沿 `[x, y, 半宽]` 路径绘制变宽曲带），适合冰晶、羽片、鱼身、弧刃和拖尾。
 - `Surface.clearHeat()` 清空标量热度场并保留 RGBA 图层；多次 `emit()` 使用不同色带时，可用它隔离各层热度。
 - `EffectInstance.renderFrame(i)` 复用像素缓冲；要跨帧保留数据时用 `snapshot(i)`，它会返回独立的 RGBA 副本。
 - `renderFrameScaled(i, scale, target)` 默认返回独立的最近邻放大帧；连续导出时可传入等长的 `Uint8ClampedArray` 作为 `target`，下次写入会覆盖它。

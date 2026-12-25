@@ -78,7 +78,7 @@ const player = new Player(el.canvas, el.wrap, (frame, inst) => {
 });
 const sheet = new SheetView($('#sheet-scroll'), $('#sheet-inner'), $('#sheet'), $('#sheet-cursor'),
   (f) => { player.playing = false; player.seek(f); },
-  (info) => { el.sheetInfo.textContent = info || ''; });
+  (info) => { el.sheetInfo.textContent = info || ''; }, $('#sheet-ruler'));
 const list = new EffectList(el.list, {
   getParams: paramsOf,
   onOpen: open,
@@ -165,6 +165,14 @@ function renderCats() {
     const next = $$('[data-cat]', el.catBar).find((button) => button.dataset.cat === focusedCat);
     if (next) next.focus({ preventScroll: true });
   }
+  // 横滑分类栏在重建或重新打开页面后，仍能看到当前分类。
+  if (matchMedia('(max-width: 960px)').matches) {
+    const active = el.catBar.querySelector('.on');
+    if (active) {
+      const rect = active.getBoundingClientRect();
+      if (rect.right > innerWidth || rect.left < 0) el.catBar.scrollLeft += rect.left + (rect.width - innerWidth) / 2;
+    }
+  }
 }
 
 function visibleEffects() {
@@ -179,7 +187,10 @@ function visibleEffects() {
         || (cat && cat.name.includes(q));
     });
   } else if (state.category === 'fav') items = effects.filter((d) => favSet.has(d.id));
-  else if (state.category !== 'all') items = effects.filter((d) => d.category === state.category);
+  else if (state.category !== 'all') {
+    items = effects.filter((d) => d.category === state.category);
+    if (state.category === 'experimental') items.reverse(); // 新编号优先，不改变全库及已有分享链接的顺序
+  }
   if (state.playbackFilter !== 'all') items = items.filter((d) => d.loop === (state.playbackFilter === 'loop'));
   return state.sort === 'name' ? [...items].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')) : items;
 }
@@ -229,6 +240,7 @@ function toggleFav(id) {
 let sheetExportTask = null;
 let frameExportTask = null;
 let batchExportTask = null;
+let openedParams = null;
 const exportSheetButton = $('#btn-export');
 const exportFrameButton = $('#btn-export-frame');
 const exportAllButton = $('#btn-export-all');
@@ -245,6 +257,7 @@ function cancelSheetExport() {
   const task = sheetExportTask;
   sheetExportTask = null;
   task.abort();
+  clearProgress(exportSheetButton);
   exportSheetButton.querySelector('span').textContent = '导出图集';
   return true;
 }
@@ -262,7 +275,7 @@ function cancelBatchExport() {
   batchExportTask = null;
   task.abort();
   exportAllButton.querySelector('span').textContent = '批量导出';
-  exportAllButton.removeAttribute('aria-busy');
+  clearProgress(exportAllButton);
   syncBatchButton();
   return true;
 }
@@ -278,12 +291,23 @@ function cancelRunningExports() {
   }
 }
 
+// 比较进入详情前后的值，切换分享链接和随机切换时也要同步上一个特效。
+function refreshEditedCard() {
+  if (!openedParams) return;
+  const now = paramsOf(state.effectId);
+  if (Object.keys(now).some(k => !['scale', 'repeat', 'size'].includes(k) && now[k] !== openedParams[k])) {
+    list.refresh(state.effectId);
+  }
+  openedParams = null;
+}
+
 function open(id) {
   const def = byId.get(id);
   if (!def) return;
-  if (state.effectId !== id) cancelRunningExports();
+  if (state.effectId !== id) { cancelRunningExports(); refreshEditedCard(); }
   if (el.modal.classList.contains('hidden')) returnFocus = document.activeElement;
   state.effectId = id;
+  openedParams ??= paramsOf(id);
   el.modal.classList.remove('hidden');
   document.body.classList.add('modal-open');
   $('.shell').inert = true;
@@ -314,8 +338,8 @@ function close() {
   player.stop();
   sheet.clear();
   setViewMenu(false);
+  refreshEditedCard();
   list.resume();
-  list.refresh(state.effectId);
   setHash('');
   document.title = '特效实验室 · Effect Lab';
   const card = list.byId?.get(state.effectId)?.el;
@@ -359,10 +383,11 @@ function select(def) {
   document.title = `${def.name} · 特效实验室`;
 
   const { primary, more } = splitSchema(def.schema);
-  fxControls = buildControls(el.fxParams, primary, p, onParam);
-  moreControls = buildControls(el.fxMore, more, p, onParam);
-  quickControls = buildControls(el.quickParams, quickAdvSchema, p, onParam);
-  advControls = buildControls(el.advParams, advSchema, p, onParam);
+  const defaults = defaultParams(def);
+  fxControls = buildControls(el.fxParams, primary, p, onParam, defaults);
+  moreControls = buildControls(el.fxMore, more, p, onParam, defaults);
+  quickControls = buildControls(el.quickParams, quickAdvSchema, p, onParam, defaults);
+  advControls = buildControls(el.advParams, advSchema, p, onParam, defaults);
   el.foldMore.classList.toggle('hidden', more.length === 0);
   el.moreCount.textContent = more.length ? `${more.length} 项` : '';
   updateChips();
@@ -521,6 +546,16 @@ function sheetLabel(r) {
   return `${r.name} · ${r.w}×${r.h} px · ${(r.bytes / 1024).toFixed(1)} KB`;
 }
 
+function showProgress(button, done, total) {
+  button.setAttribute('aria-busy', 'true');
+  button.style.setProperty('--progress', `${done / total * 100}%`);
+}
+
+function clearProgress(button) {
+  button.removeAttribute('aria-busy');
+  button.style.removeProperty('--progress');
+}
+
 async function doExportSheet() {
   if (!player.inst) return;
   if (cancelSheetExport()) { toast('正在取消图集导出…'); return; }
@@ -531,12 +566,15 @@ async function doExportSheet() {
   const task = new AbortController();
   sheetExportTask = task;
   const label = exportSheetButton.querySelector('span');
+  showProgress(exportSheetButton, 0, inst.total);
   label.textContent = `取消导出 · 0/${inst.total}`;
   try {
     const result = await exportSheet(inst, {
       signal: task.signal,
       onProgress: (done, total) => {
-        if (sheetExportTask === task) label.textContent = `取消导出 · ${done}/${total}`;
+        if (sheetExportTask !== task) return;
+        showProgress(exportSheetButton, done, total);
+        label.textContent = `取消导出 · ${done}/${total}`;
       },
     });
     if (sheetExportTask === task) toast(sheetLabel(result));
@@ -548,6 +586,7 @@ async function doExportSheet() {
   } finally {
     if (sheetExportTask === task) {
       sheetExportTask = null;
+      clearProgress(exportSheetButton);
       label.textContent = '导出图集';
     }
   }
@@ -587,11 +626,12 @@ async function doExportAll() {
   batchExportTask = task;
   const label = exportAllButton.querySelector('span');
   label.textContent = `取消批量导出 · 0/${items.length}`;
-  exportAllButton.setAttribute('aria-busy', 'true');
+  showProgress(exportAllButton, 0, items.length);
   try {
     await exportBatch(items.map((def) => ({ def, params: paramsOf(def.id) })),
       (n, total, name) => {
         if (batchExportTask !== task) return;
+        showProgress(exportAllButton, n - 1, total);
         label.textContent = `取消批量导出 · ${n}/${total}`;
         toast(`批量导出 ${n} / ${total}：${name}`, 5000);
       }, { signal: task.signal });
@@ -607,7 +647,7 @@ async function doExportAll() {
     if (batchExportTask === task) {
       batchExportTask = null;
       label.textContent = '批量导出';
-      exportAllButton.removeAttribute('aria-busy');
+      clearProgress(exportAllButton);
       syncBatchButton();
     }
   }

@@ -345,13 +345,13 @@ try {
       const first = rect('#list .card'), second = document.querySelectorAll('#list .card')[1].getBoundingClientRect();
       return {
         covered: rect('.card-fav').top < rect('.card-thumb canvas').bottom,
-        clipped: [...document.querySelectorAll('.card-name')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.title),
+        clipped: [...document.querySelectorAll('.card-name, .card-sub, .card-details')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.closest('.card').dataset.id),
         sidebar: rect('#cat-bar').right <= first.left,
         twoColumns: first.top === second.top && document.querySelectorAll('#list .card')[2].getBoundingClientRect().top > second.top,
       };
     })()`);
     assert.equal(cards.covered, false, `${width}px 收藏按钮不遮挡缩略图`);
-    assert.deepEqual(cards.clipped, [], `${width}px 卡片名称不截断`);
+    assert.deepEqual(cards.clipped, [], `${width}px 卡片名称、ID、帧数与色样不截断`);
     assert.equal(cards.sidebar, width > 960, `${width}px 分类导航位置`);
     if (mobile) assert.ok(cards.twoColumns, `${width}px 手机应保留双列`);
     viewports.push(layout);
@@ -411,7 +411,9 @@ try {
   const alignment = await evaluate(`(() => {
     const film = document.querySelector('#sheet').getBoundingClientRect();
     const cursor = document.querySelector('#sheet-cursor').getBoundingClientRect();
-    return Math.abs(cursor.left - film.left - __fxPlayer.frame * film.width / __fxPlayer.inst.total);
+    const marker = document.querySelector('#sheet-ruler .current').getBoundingClientRect();
+    return Math.max(Math.abs(cursor.left - film.left - __fxPlayer.frame * film.width / __fxPlayer.inst.total),
+      Math.abs(cursor.left - marker.left), Math.abs(cursor.width - marker.width));
   })()`);
   assert.ok(alignment <= 1, `胶片游标应与当前帧对齐，实测偏移 ${alignment}px`);
   await dialogTouch('touchStart', canvasTouchStart.y);

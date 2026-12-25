@@ -9,6 +9,12 @@ import portal from '../src/effects/magic/portal.js';
 import windblade from '../src/effects/misc/windblade.js';
 import dataRain from '../src/effects/experimental/gid139.js';
 import clockwork from '../src/effects/misc/clockwork.js';
+import frost from '../src/effects/experimental/gid141.js';
+import phoenix from '../src/effects/experimental/gid142.js';
+import eye from '../src/effects/experimental/gid143.js';
+import fish from '../src/effects/experimental/gid144.js';
+import butterfly from '../src/effects/experimental/gid147.js';
+import cage from '../src/effects/experimental/gid149.js';
 
 function renderAt(inst, t) {
   const c = inst.ctx;
@@ -89,7 +95,7 @@ if (contactPath) {
   console.log(`联系表：${contactPath}`);
 }
 
-for (const def of [portal, windblade, dataRain, clockwork]) {
+for (const def of [portal, windblade, dataRain, clockwork, frost, phoenix, eye, fish, butterfly, cage]) {
   checkClosure(def, {}, true);
   for (const seed of [1, 777]) {
     for (const params of [
@@ -99,11 +105,11 @@ for (const def of [portal, windblade, dataRain, clockwork]) {
     ]) checkClosure(def, params);
   }
   for (const field of def.schema) {
-    const values = field.type === 'color' ? ['#000000', '#ffffff'] : [field.min, field.max];
+    const values = field.type === 'color' ? ['#000000', '#ffffff'] : field.type === 'bool' ? [true, false] : [field.min, field.max];
     for (const value of values) checkClosure(def, { size: 32, [field.key]: value });
   }
   for (const bound of ['min', 'max']) {
-    const params = Object.fromEntries(def.schema.filter((f) => f.type !== 'color').map((f) => [f.key, f[bound]]));
+    const params = Object.fromEntries(def.schema.filter((f) => f.type !== 'color').map((f) => [f.key, f.type === 'bool' ? bound === 'max' : f[bound]]));
     checkClosure(def, { ...params, size: 96, seed: 777 }, true);
   }
   check(`${def.id} 确定性与动画`, () => {

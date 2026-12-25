@@ -33,6 +33,16 @@ import gid137 from './gid137.js';
 import gid138 from './gid138.js';
 import gid139 from './gid139.js';
 import gid140 from './gid140.js';
+import gid141 from './gid141.js';
+import gid142 from './gid142.js';
+import gid143 from './gid143.js';
+import gid144 from './gid144.js';
+import gid145 from './gid145.js';
+import gid146 from './gid146.js';
+import gid147 from './gid147.js';
+import gid148 from './gid148.js';
+import gid149 from './gid149.js';
+import gid150 from './gid150.js';
 
 export default [
   gid111, // 烈焰喷发(单次·火焰柱)
@@ -65,4 +75,14 @@ export default [
   gid138, // 增益圣印(循环·状态/UI)
   gid139, // 数据洪流(循环·科幻)
   gid140, // 终焉魔花(单次·终结技)
+  gid141, // 霜棱星冕(循环·冰晶)
+  gid142, // 烬羽天翔(循环·火鸟)
+  gid143, // 虚界魔瞳(循环·交互)
+  gid144, // 潮生双鲤(循环·灵鲤)
+  gid145, // 磁轨裂炮(单次·交互)
+  gid146, // 天罚落剑(单次·斩击)
+  gid147, // 冥蝶幻舞(循环·幻蝶)
+  gid148, // 赤月断空(单次·斩击)
+  gid149, // 雷狱囚笼(循环·电弧)
+  gid150, // 星陨连爆(单次·陨石)
 ];

@@ -1,6 +1,6 @@
 // 根据 schema 生成参数控件（颜色 / 滑杆 / 下拉 / 开关）
 // 版式：标签 + 控件 + 可直接编辑的数值。
-import { h, clamp } from './dom.js';
+import { h, icon, clamp } from './dom.js';
 
 const pct = (v, min, max) => {
   if (!(max > min)) return 0;
@@ -32,19 +32,53 @@ function normalizeNumeric(value, f, step) {
  * @param schema   [{ key, label, type, min, max, step, options, hint }]
  * @param values   当前值
  * @param onChange (key, value, live) => void，live 为连续拖动的颜色或滑杆
+ * @param defaults 用于比较和逐项恢复的原始参数
  * @returns { set(key, value) } 供"重置 / 随机"时回写控件
  */
-export function buildControls(root, schema, values, onChange) {
+export function buildControls(root, schema, values, onChange, defaults = values) {
   const refs = new Map();
   root.replaceChildren();
 
+  function set(key, val) {
+    const r = refs.get(key);
+    if (!r) return;
+    r.current = val;
+    r.mark(val);
+    const { f, a, b } = r;
+    if (f.type === 'bool') { a.querySelector('input').checked = !!val; return; }
+    a.value = val;
+    if (b && key !== 'seed') b.value = val;
+    if (a.type === 'range') styleRange(a, val, f.min, f.max);
+  }
+
   for (const f of schema) {
     const v = values[f.key];
-    const ref = { f, a: null, b: null, current: v };
-    const emit = (val, live = false) => { ref.current = val; onChange(f.key, val, live); };
+    const initial = defaults[f.key];
+    const fallback = f.type === 'bool' ? (initial ? '开启' : '关闭')
+      : f.type === 'select' ? f.options.find(([value]) => value === initial)?.[1] : initial;
     const row = h('div', { class: `ctl ctl-${f.type}` });
-    row.append(h('span', { class: 'ctl-label', title: f.hint || f.label }, f.label));
+    const undo = `将${f.label}恢复为${fallback}`;
+    const label = h('button', { class: 'ctl-label', type: 'button' }, f.label, icon('reset'));
+    row.append(label);
+    let changed;
+    const mark = value => {
+      const edited = f.type === 'color' ? String(value).toLowerCase() !== initial.toLowerCase() : value !== initial;
+      if (edited === changed) return;
+      changed = edited;
+      row.classList.toggle('modified', edited);
+      label.disabled = !edited;
+      label.title = edited ? [f.hint, undo].filter(Boolean).join('；') : f.hint || f.label;
+      label.setAttribute('aria-label', edited ? undo : f.label + '（默认）');
+    };
+    mark(v);
+    const ref = { f, a: null, b: null, current: v, mark };
+    const emit = (val, live = false) => { ref.current = val; mark(val); onChange(f.key, val, live); };
     let a, b;
+    label.addEventListener('click', () => {
+      set(f.key, initial);
+      onChange(f.key, initial, false);
+      (f.type === 'bool' ? a.querySelector('input') : a).focus({ preventScroll: true });
+    });
 
     if (f.type === 'color') {
       a = h('input', { type: 'color', value: v, 'aria-label': f.label });
@@ -116,25 +150,5 @@ export function buildControls(root, schema, values, onChange) {
     root.append(row);
   }
 
-  return {
-    set(key, val) {
-      const r = refs.get(key);
-      if (!r) return;
-      r.current = val;
-      const f = r.f;
-      if (f.type === 'bool') { r.a.querySelector('input').checked = !!val; return; }
-      if (f.type === 'range' || f.type === 'int') {
-        r.a.value = val;
-        if (r.b) r.b.value = val;
-        if (f.key !== 'seed') styleRange(r.a, val, f.min, f.max);
-        return;
-      }
-      if (f.type === 'color') {
-        r.a.value = val;
-        r.b.value = val;
-        return;
-      }
-      r.a.value = val;
-    },
-  };
+  return { set };
 }

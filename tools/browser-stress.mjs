@@ -81,6 +81,9 @@ async function run() {
       pending.delete(message.id);
       if (message.error) task.reject(new Error(JSON.stringify(message.error)));
       else task.resolve(message.result);
+    } else if (message.method === 'Inspector.targetCrashed' || message.method === 'Inspector.detached') {
+      // 渲染进程退出时浏览器 WebSocket 可能仍然连接，不能让整组播放审计永久挂起。
+      rejectPending(`${message.method}: ${message.params?.reason || 'renderer unavailable'}; reports: ${output}`);
     } else if (message.method === 'Runtime.exceptionThrown') {
       errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     } else if (message.method === 'Browser.downloadWillBegin') {
@@ -105,6 +108,7 @@ async function run() {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
     return result.result.value;
   };
+  await send('Inspector.enable');
   await send('Runtime.enable');
   await send('Page.enable');
   await send('Performance.enable');
