@@ -8,7 +8,7 @@
 //   · 预渲染跑在 requestIdleCallback 里，滚动 / 弹窗 / 页面隐藏时完全让路；
 //   · IntersectionObserver 维护候选范围，停下滚动后再更新位置和卡片选择。
 import { createEffect, CATEGORY_MAP } from '../core/index.js';
-import { h } from './dom.js';
+import { h, icon } from './dom.js';
 
 const THUMB = 96; // 缩略图渲染长边（桌面）
 const THUMB_COARSE = 48; // 触屏缩略图降低单帧主线程峰值
@@ -168,40 +168,37 @@ export class EffectList {
     }
 
     const frag = document.createDocumentFragment();
-    defs.forEach((def, i) => {
+    defs.forEach((def) => {
       const canvas = h('canvas');
       const cat = CATEGORY_MAP.get(def.category);
       const open = () => this.onOpen(def.id);
       const star = h('button', {
         class: 'card-fav' + (this.isFav(def.id) ? ' on' : ''),
         type: 'button',
-        title: '收藏',
-        'aria-label': '收藏',
+        title: this.isFav(def.id) ? '取消收藏' : '收藏',
+        'aria-label': `收藏${def.name}`,
         'aria-pressed': String(this.isFav(def.id)),
-        text: this.isFav(def.id) ? '★' : '☆',
         onclick: (e) => { e.stopPropagation(); this.onFav(def.id); },
-      });
+      }, icon('star'));
       const el = h('article', {
-        class: 'card' + (i < 30 ? ' rise' : ''),
+        class: 'card',
         tabindex: 0,
         'data-id': def.id,
         'aria-label': `${def.name}（${cat ? cat.name : def.category}），按 Enter 或空格打开预览`,
         'aria-haspopup': 'dialog',
         'aria-keyshortcuts': 'Enter Space',
-        style: `--d:${i < 24 ? i * 12 : 0}ms`,
         onclick: open,
         onkeydown: (e) => {
           if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
         },
       },
-        h('div', { class: 'card-thumb' }, canvas, star,
-          h('span', { class: 'card-mode', text: def.loop ? '循环' : '单次' })),
+        h('div', { class: 'card-thumb' }, canvas),
         h('div', { class: 'card-meta' },
-          h('span', { class: 'card-name', text: def.name }),
-          h('span', { class: 'card-sub' },
-            cat ? h('span', { class: 'nav-dot', style: `background:${cat.color}` }) : null,
-            def.id)));
+          // 实验项的编号已在下方 ID 中显示。标题保留中文名，完整名称仍可搜索和朗读。
+          h('span', { class: 'card-name', text: def.name.replace(/^GID-\d+\s+/, ''), title: def.name }), star,
+          h('span', { class: 'card-sub mono', text: def.id, title: def.id }),
+          h('span', { class: 'card-mode', text: def.loop ? '循环' : '单次' })));
 
       const r = {
         def, el, star, canvas, ctx: canvas.getContext('2d', { alpha: true }),
@@ -539,7 +536,7 @@ export class EffectList {
     const r = this.byId.get(id);
     if (!r) return;
     r.star.classList.toggle('on', !!on);
-    r.star.textContent = on ? '★' : '☆';
+    r.star.title = on ? '取消收藏' : '收藏';
     r.star.setAttribute('aria-pressed', String(!!on));
   }
 

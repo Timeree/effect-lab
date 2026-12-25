@@ -290,13 +290,46 @@ try {
     'immediate list updates retire the pending rebuild; Escape outside search preserves its text');
   await evaluate(`document.querySelector('#btn-clear-filters').click()`);
 
+  // Favorites is always reachable, including when no effects have been starred.
+  await evaluate(`document.querySelector('#cat-bar [data-cat="fav"]').focus()`);
+  await pressKey(' ');
+  assert.deepEqual(await evaluate(`[
+    document.activeElement.dataset.cat, document.querySelectorAll('#list .card').length,
+    document.querySelector('#empty-actions').classList.contains('hidden')
+  ]`), ['fav', 0, false], 'empty favorites keeps focus and offers a way back');
+  await pressKey('r');
+  assert.deepEqual(await evaluate(`(() => {
+    const batch = document.querySelector('#btn-export-all');
+    batch.click();
+    return [batch.disabled, document.querySelector('#batch-count').textContent, __exportTest.pending];
+  })()`), [true, '0 项', 0], 'opening a random preview from empty favorites cannot export an empty batch');
+  await pressKey('Escape');
+  assert.deepEqual(await evaluate(`(() => {
+    const click = selector => document.querySelector(selector).click();
+    click('#btn-clear-filters');
+    click('#list .card-fav');
+    click('#cat-bar [data-cat="fav"]');
+    const saved = document.querySelectorAll('#list .card').length;
+    click('#list .card-fav');
+    return [saved, document.querySelector('#cat-bar .on').dataset.cat,
+      document.querySelectorAll('#list .card').length, document.querySelector('#btn-export-all').disabled];
+  })()`), [1, 'fav', 0, true], 'removing the last favorite must not silently expand batch export to the entire library');
+
   const categoryId = await evaluate(`(() => {
-    const button = [...document.querySelectorAll('#cat-bar [data-cat]')].find(button => button.dataset.cat !== 'all');
+    const search = document.querySelector('#search');
+    search.value = 'shield.hex';
+    search.dispatchEvent(new Event('input'));
+    const button = document.querySelector('#cat-bar [data-cat="light"]');
     button.focus();
     return button.dataset.cat;
   })()`);
   await pressKey(' ');
   assert.equal(await evaluate(`document.activeElement?.dataset.cat`), categoryId, 'Space activation restores focus after rebuilding categories');
+  assert.equal(await evaluate(`(() => {
+    const cards = [...document.querySelectorAll('#list .card')];
+    return !document.querySelector('#search').value && cards.length > 0 && cards.every(c => c.dataset.id.startsWith('light.'))
+      && !document.querySelector('#btn-export-all').disabled && document.querySelector('#batch-count').textContent === cards.length + ' 项';
+  })()`), true, 'an explicit category replaces global search and updates the batch count');
 
   // Modified shortcuts and events already claimed by another handler stay untouched.
   const motionBefore = await evaluate(`document.querySelector('#btn-motion').getAttribute('aria-pressed')`);

@@ -2,7 +2,7 @@
 // 界面层：列表浏览、大屏预览、调参、收藏、导出；算法全部在 src/effects/**。
 import { CATEGORIES, CATEGORY_MAP, listEffects, ADVANCED_SCHEMA, createEffect } from '../core/index.js';
 import '../effects/index.js';
-import { $, $$, h, toast } from './dom.js';
+import { $, $$, h, icon, toast } from './dom.js';
 import { buildControls } from './controls.js';
 import { Player } from './player.js';
 import { SheetView } from './sheet.js';
@@ -57,7 +57,7 @@ function paramsOf(id) {
 
 // ---------- 元素 ----------
 const el = {
-  search: $('#search'), searchClear: $('#search-clear'), count: $('#count'), catBar: $('#cat-bar'), list: $('#list'),
+  search: $('#search'), searchClear: $('#search-clear'), catBar: $('#cat-bar'), list: $('#list'),
   motion: $('#btn-motion'),
   modal: $('#modal'), title: $('#fx-title'), desc: $('#fx-desc'), chips: $('#fx-chips'),
   eyebrow: $('#fx-eyebrow'),
@@ -92,6 +92,7 @@ list.setMotion(state.motion);
 function syncMotion() {
   const on = state.motion !== false;
   el.motion.setAttribute('aria-pressed', on ? 'true' : 'false');
+  el.motion.querySelector('span').textContent = list.reduceMotion ? '减少动态' : on ? '暂停动效' : '播放动效';
   el.motion.title = list.reduceMotion ? '系统减少动态偏好已启用；列表预览保持静态' : on ? '暂停列表动效（M）' : '恢复列表动效（M）';
   el.motion.querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
 }
@@ -130,26 +131,34 @@ function renderCats() {
   const counts = new Map();
   for (const d of effects) counts.set(d.category, (counts.get(d.category) || 0) + 1);
 
-  const item = (id, name, color, n, star) => {
-    const on = state.category === id;
+  const item = (id, name, n) => {
+    const on = !el.search.value.trim() && state.category === id;
     return h('button', {
       class: 'tab' + (on ? ' on' : ''),
       'data-cat': id,
       'aria-pressed': String(on),
       title: name,
-      onclick: () => { state.category = id; save(); renderCats(); renderList(); },
+      onclick: () => {
+        // 搜索覆盖整个特效库；显式选择分类时退出搜索，回到该组的第一行。
+        el.search.value = '';
+        syncSearchClear();
+        state.category = id;
+        save(); renderCats(); renderList();
+        window.scrollTo(0, 0);
+      },
     },
-      star ? h('span', { class: 'tab-star', text: '★' })
-        : h('span', { class: 'tab-dot', style: `background:${color || '#3a4048'}` }),
+      icon(id === 'fav' ? 'star' : id),
       h('span', { class: 'tab-name', text: name }),
       h('span', { class: 'tab-count', text: String(n) }));
   };
 
-  const nodes = [item('all', '全部', null, effects.length)];
-  if (favSet.size) nodes.push(item('fav', '收藏', null, favSet.size, true));
+  const nodes = [
+    item('all', '全部特效', effects.length), item('fav', '我的收藏', favSet.size),
+    h('span', { class: 'tab-heading', text: '特效分类' }),
+  ];
   for (const c of CATEGORIES) {
     const n = counts.get(c.id);
-    if (n) nodes.push(item(c.id, c.name, c.color, n));
+    if (n) nodes.push(item(c.id, c.name, n));
   }
   el.catBar.replaceChildren(...nodes);
   if (focusedCat) {
@@ -181,10 +190,16 @@ function renderList() {
   searchTimer = 0;
   const items = visibleEffects();
   list.setItems(items);
-  el.count.textContent = items.length === effects.length ? `${effects.length} 特效` : `${items.length} / ${effects.length}`;
+  syncBatchButton();
   const category = CATEGORY_MAP.get(state.category);
   $('#library-title').textContent = el.search.value.trim() ? '搜索结果' : state.category === 'fav' ? '我的收藏' : category ? category.name : '全部特效';
-  $('#result-info').textContent = `${items.length} 个特效`;
+  $('#result-info').textContent = `${items.length} 项`;
+  if (!items.length) {
+    const emptyFav = !el.search.value.trim() && state.category === 'fav' && !favSet.size;
+    $('#empty-actions p').textContent = emptyFav
+      ? '点击特效卡片上的星标，即可添加到收藏。' : '试试其他关键词，或恢复全部特效。';
+    $('#btn-clear-filters').textContent = emptyFav ? '浏览全部特效' : '清除筛选';
+  }
   $('#empty-actions').classList.toggle('hidden', items.length > 0);
 }
 
@@ -201,13 +216,11 @@ function syncFavBtn() {
 function toggleFav(id) {
   if (!id) return;
   if (favSet.has(id)) favSet.delete(id); else favSet.add(id);
-  const wasFavView = state.category === 'fav';
   state.favs = [...favSet];
-  if (favSet.size === 0 && wasFavView) state.category = 'all';
   save();
   list.setFav(id, isFav(id));
   renderCats();
-  if (wasFavView) renderList();
+  if (state.category === 'fav' && !el.search.value.trim()) renderList();
   if (id === state.effectId) syncFavBtn();
   toast(favSet.has(id) ? '已收藏' : '已取消收藏', 1200);
 }
@@ -219,6 +232,14 @@ let batchExportTask = null;
 const exportSheetButton = $('#btn-export');
 const exportFrameButton = $('#btn-export-frame');
 const exportAllButton = $('#btn-export-all');
+
+function syncBatchButton() {
+  const count = list.rows.length;
+  $('#batch-count').textContent = `${count} 项`;
+  // 导出中即使收藏列表变空，也要保留取消按钮。
+  exportAllButton.disabled = !batchExportTask && count === 0;
+}
+
 function cancelSheetExport() {
   if (!sheetExportTask) return false;
   const task = sheetExportTask;
@@ -242,6 +263,7 @@ function cancelBatchExport() {
   task.abort();
   exportAllButton.querySelector('span').textContent = '批量导出';
   exportAllButton.removeAttribute('aria-busy');
+  syncBatchButton();
   return true;
 }
 
@@ -558,7 +580,9 @@ function doExportJSON() {
 
 async function doExportAll() {
   if (cancelBatchExport()) { toast('正在取消批量导出…'); return; }
-  const items = visibleEffects();
+  if (searchTimer) renderList();
+  const items = list.rows.map(row => row.def);
+  if (!items.length) return;
   const task = new AbortController();
   batchExportTask = task;
   const label = exportAllButton.querySelector('span');
@@ -584,6 +608,7 @@ async function doExportAll() {
       batchExportTask = null;
       label.textContent = '批量导出';
       exportAllButton.removeAttribute('aria-busy');
+      syncBatchButton();
     }
   }
 }
@@ -630,12 +655,15 @@ exportAllButton.addEventListener('click', doExportAll);
 function syncSearchClear() {
   const has = !!el.search.value;
   el.searchClear.classList.toggle('hidden', !has);
-  el.searchClear.classList.toggle('is-on', has);
+  const category = el.catBar.querySelector(`[data-cat="${state.category}"]`);
+  const selected = !el.search.value.trim();
+  category?.classList.toggle('on', selected);
+  category?.setAttribute('aria-pressed', String(selected));
 }
 el.search.addEventListener('input', () => {
   syncSearchClear();
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(renderList, 110);
+  searchTimer = setTimeout(() => { renderList(); window.scrollTo(0, 0); }, 110);
 });
 el.searchClear.addEventListener('click', () => {
   el.search.value = '';

@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#050506">
+  <meta name="theme-color" content="#17191d">
   <meta name="color-scheme" content="dark">
   <meta name="description" content="代码生成的 2D 俯视像素特效库 · 实时预览与逐帧图集导出">
   <title>特效实验室 · Effect Lab</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2391deff' d='M0 0h11v11H0z'/%3E%3Cpath fill='%23f1f4f7' d='M13 13h11v11H13z'/%3E%3Cpath fill='%23828e9b' d='M13 0h11v11H13z'/%3E%3Cpath fill='%23495460' d='M0 13h11v11H0z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="dist/lab.css">
 </head>
 <body>
@@ -28,6 +28,19 @@
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m9 8-4 4 4 4m6-8 4 4-4 4"/></symbol>
     <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8 4.5-8 4.5-8-4.5Z"/><path d="m4 13 8 4.5 8-4.5"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M3.5 12S6.8 6.8 12 6.8 20.5 12 20.5 12 17.2 17.2 12 17.2 3.5 12 3.5 12Z"/><circle cx="12" cy="12" r="2.4"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M9 18h6"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M4 8l4-4 4 4M8 4v16m4-4 4 4 4-4m-4 4V4"/></symbol>
+    <symbol id="i-all" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z"/></symbol>
+    <symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-flash" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></symbol>
+    <symbol id="i-muzzle" viewBox="0 0 24 24"><path d="m3 17 8-8 4 4-8 8m1-9 4 4m2-10 1-3m2 5 4-4m-3 7 3-1"/></symbol>
+    <symbol id="i-explosion" viewBox="0 0 24 24"><path d="m12 2 2.4 5.3L20 4l-2 6 4 2-5 2 2 6-6-3-3 5-1.5-6L3 18l3-5-4-3 6-.7L7 4l4 3Z"/></symbol>
+    <symbol id="i-shockwave" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="6"/><ellipse cx="12" cy="12" rx="5" ry="2.5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v5c0 5-4.5 8.5-8 10-3.5-1.5-8-5-8-10V6Z"/></symbol>
+    <symbol id="i-magic" viewBox="0 0 24 24"><path d="m4 18 11-11 3 3L7 21ZM12 10l3 3M6 3v6M3 6h6m9 9v5m-2.5-2.5h5M19 2v4m-2-2h4"/></symbol>
+    <symbol id="i-projectile" viewBox="0 0 24 24"><path d="M7 12 14 5c2-2 7-2 7-2s0 5-2 7l-7 7ZM10 9l5 5M3 16l2-2m-1 6 4-4m0 5 2-2"/></symbol>
+    <symbol id="i-misc" viewBox="0 0 24 24"><path d="m12 2 5 8H7ZM3 14h7v7H3z"/><circle cx="17.5" cy="17.5" r="3.5"/></symbol>
+    <symbol id="i-experimental" viewBox="0 0 24 24"><path d="M8 3h8m-7 0v7l-5.5 8.5A1.6 1.6 0 0 0 5 21h14a1.6 1.6 0 0 0 1.5-2.5L15 10V3M7 14h10"/></symbol>
   </svg>
 
   <div class="shell">
@@ -37,42 +50,45 @@
         <span class="brand-text"><b>特效实验室</b><i>Effect Lab</i></span>
       </a>
 
-      <label class="search">
+      <div class="search" role="search">
         <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="search" type="search" placeholder="搜索特效、分类或 id" autocomplete="off" spellcheck="false" aria-label="搜索特效">
-        <button class="search-clear hidden" id="search-clear" type="button" aria-label="清空搜索">×</button>
+        <input id="search" type="search" placeholder="搜索特效、分类或 ID" autocomplete="off" spellcheck="false" aria-label="搜索特效">
+        <button class="search-clear hidden" id="search-clear" type="button" aria-label="清空搜索"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
         <kbd>/</kbd>
-      </label>
+      </div>
 
       <div class="top-meta">
-        <span class="count mono" id="count"></span>
-        <button class="btn motion-btn" id="btn-motion" title="暂停列表动效（省性能）" aria-pressed="true">
-          <svg class="ico" aria-hidden="true"><use href="#i-pause"/></svg><span>动效</span>
+        <button class="btn motion-btn" id="btn-motion" title="暂停列表动效（M）" aria-label="列表动效" aria-pressed="true">
+          <svg class="ico" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停动效</span>
         </button>
         <button class="btn" id="btn-shuffle" title="随机打开一个特效（R）">
-          <svg class="ico" aria-hidden="true"><use href="#i-dice"/></svg><span>随机</span>
+          <svg class="ico" aria-hidden="true"><use href="#i-dice"/></svg><span>随机预览</span>
         </button>
       </div>
     </header>
 
-    <div class="tabs-wrap">
+    <aside class="tabs-wrap">
       <nav class="tabs" id="cat-bar" aria-label="特效分类"></nav>
-      <div class="tabs-fade" aria-hidden="true"></div>
-    </div>
+      <div class="shortcuts">
+        <span>搜索特效 <kbd>/</kbd></span>
+        <span>列表动效 <kbd>M</kbd></span>
+        <span>随机预览 <kbd>R</kbd></span>
+      </div>
+    </aside>
 
     <main class="board">
       <div class="library-bar">
         <div class="library-title"><h1 id="library-title">全部特效</h1><span id="result-info" role="status" aria-live="polite"></span></div>
         <div class="library-options">
-          <label class="library-select">播放<select id="filter-playback" aria-label="筛选播放类型"><option value="all">全部类型</option><option value="loop">循环特效</option><option value="once">单次特效</option></select></label>
-          <label class="library-select">排序<select id="sort-effects" aria-label="特效排序"><option value="category">分类顺序</option><option value="name">名称顺序</option></select></label>
+          <label class="library-select"><svg class="ico" aria-hidden="true"><use href="#i-filter"/></svg><select id="filter-playback" aria-label="筛选播放类型"><option value="all">全部类型</option><option value="loop">循环特效</option><option value="once">单次特效</option></select><svg class="ico chev" aria-hidden="true"><use href="#i-chevron"/></svg></label>
+          <label class="library-select"><svg class="ico" aria-hidden="true"><use href="#i-sort"/></svg><select id="sort-effects" aria-label="特效排序"><option value="category">按分类</option><option value="name">按名称</option></select><svg class="ico chev" aria-hidden="true"><use href="#i-chevron"/></svg></label>
         </div>
       </div>
       <div class="grid" id="list"></div>
       <div class="empty-actions hidden" id="empty-actions"><p>试试其他关键词，或恢复全部特效。</p><button class="btn" id="btn-clear-filters">清除筛选</button></div>
       <footer class="foot">
         <span>代码生成 · 参数可复现 · 逐帧导出</span>
-        <span class="mono">EFFECT&nbsp;LAB</span>
+        <span class="mono">Effect Lab</span>
       </footer>
     </main>
   </div>
@@ -160,7 +176,7 @@
           <div class="insp-body">
           <section class="panel-sec">
             <div class="sec-head">
-              <h2>参数</h2>
+              <h2>特效参数</h2>
               <div class="sec-actions">
                 <button class="mini-btn" id="btn-random" title="随机当前特效的颜色与参数">
                   <svg class="ico" aria-hidden="true"><use href="#i-dice"/></svg><span>随机</span>
@@ -180,7 +196,7 @@
 
           <section class="panel-sec">
             <div class="sec-head">
-              <h2>输出</h2>
+              <h2>输出设置</h2>
               <small class="mono dim" id="sheet-info"></small>
             </div>
             <div id="quick-params" class="controls"></div>
@@ -194,8 +210,9 @@
               <button class="btn" id="btn-export-json" title="导出尺寸、帧数、帧率等元数据">
                 <svg class="ico" aria-hidden="true"><use href="#i-code"/></svg><span>JSON</span>
               </button>
-              <button class="btn" id="btn-export-all" title="依次导出当前分类下所有特效的图集">
+              <button class="btn" id="btn-export-all" title="依次导出当前列表中所有特效的图集">
                 <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span>批量导出</span>
+                <small id="batch-count"></small>
               </button>
             </div>
           </section>
