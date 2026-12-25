@@ -11,6 +11,7 @@
 - **157 个特效，10 大分类**：光效、闪光、炮火、爆炸、冲击波、护盾、魔法、炮弹、通用（含新增 `misc.clockwork`）、实验性
 - **实时预览**:逐帧播放 / 拖动 / 循环,网格 / 纯黑 / 地面 / 浅色四种背景,正常 / 加色两种混合
 - **参数可调**:每个特效带专属参数(颜色、数量、尺寸、强度……),实时生效并本地记忆
+- **后台渲染**：大尺寸和高开销预览、暂停补帧及较大的 PNG 导出使用 Web Worker。浏览器不支持时自动回到主线程路径，保留相同尺寸、帧数和取景。
 - **确定性**:同一种子逐帧完全可复现,换种子即可得到不同变体
 - **收藏与随机**:一键收藏常用特效,或随机打开一个特效找灵感
 - **极简暗夜界面**:分类标签栏、卡片式特效网格、循环/单次筛选、名称/分类排序、按需展开的参数与视图弹层；支持键盘焦点管理、触屏操作与减少动态偏好
@@ -43,6 +44,7 @@ npm run dev      # 构建一次并启动 http://localhost:5173
 | `npm run check:deep` | 独立测试全部特效参数边界、专属参数是否产生可见像素变化以及连续循环端点 |
 | `npm run sheets` | 批量渲染图集到 `/tmp/pvfx-sheets`(可选 `--out --size --frames --scale --cols --bg --params`) |
 | `node tools/browser-stress.mjs` | Chromium 390×844 触屏视口 + 4 倍 CPU 节流（默认滚动 120 秒，检查导出响应、取消和落盘 PNG 像素；加 `--duration 15000 --all-playback` 可滚动 15 秒并审计全库播放；需先启动 `node server.mjs 5199`） |
+| `node tools/browser-stress.mjs --interactions` | 单独测量大尺寸播放、连续调参、暂停预取和指针移动的主线程长任务与刷新间隔；加 `--cpu 1` 关闭 CPU 节流 |
 | `npm run build` | 生成 `dist/`(线上双文件包)与单文件 `effect-lab.html` |
 
 ## 项目结构
@@ -71,7 +73,10 @@ effect-lab/
 │   │   └── experimental/    实验性特效(GID 编号)
 │   └── ui/                  网页界面
 │       ├── theme.css        极简暗夜主题(唯一样式源)
-│       ├── app.js           入口:状态、列表、弹窗、事件
+│       ├── entry.js         单一脚本入口（页面 / Worker）
+│       ├── app.js           页面状态、列表、弹窗、事件
+│       ├── worker-client.js 后台任务、进度、取消与降级
+│       ├── render-worker.js 后台预览帧和 PNG 编码
 │       ├── list.js          特效网格(懒渲染 / 限帧 / 时间预算)
 │       ├── player.js        预览播放器
 │       ├── controls.js      参数控件(滑杆 / 颜色 / 下拉 / 开关)
@@ -95,6 +100,8 @@ effect-lab/
     ├── test-ui-interactions.mjs Chromium UI 交互回归
     ├── browser-ux.mjs        Chromium 多视口与 UX 检查
     ├── browser-stress.mjs    触屏滚动、实时播放和大图集压力检查
+    ├── measure-interactions.mjs 连续输入与实际画布更新测量
+    ├── worker-regression.mjs 离线版线程切换、像素、取消和降级检查
     ├── check.mjs             全库回归校验
     ├── render-sheets.mjs    批量渲染图集
     ├── build.mjs            线上双文件包 + 单文件打包
@@ -141,6 +148,12 @@ export default defineEffect({
 - `EffectInstance.renderFrame(i)` 复用像素缓冲；要跨帧保留数据时用 `snapshot(i)`，它会返回独立的 RGBA 副本。
 - `renderFrameScaled(i, scale, target)` 默认返回独立的最近邻放大帧；连续导出时可传入等长的 `Uint8ClampedArray` 作为 `target`，下次写入会覆盖它。
 - `configure(partialParams)` 支持局部更新并保留其他参数；数值、颜色和下拉项会按 schema 归一化。
+
+## 预览与后台任务
+
+- 预览长边达到 112px，或打开 `light.rays`、`exp.114`、`exp.116`、`exp.132` 时，播放器按需启用后台线程。小尺寸首帧不必等待线程启动；播放时提前准备下一帧，暂停画面就绪后停止逐刷新轮询。拖动期间合并尚未提交的输入，不会堆积整条渲染队列。
+- 输出达到 65,536 像素或预览计算较重时，支持 `OffscreenCanvas` 的浏览器在独立线程内绘图和编码，主线程只接收进度与最终 Blob。取消、切换或关闭时终止对应导出，不下载过期结果。
+- 线程使用同一份构建脚本生成的 Blob，不再下载特效库；无需额外部署 Worker 文件。自托管时若 `worker-src` 禁止 `blob:`，仍可使用原有渲染路径，但大尺寸任务可能影响响应。
 
 ## 导出格式
 

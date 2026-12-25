@@ -281,6 +281,7 @@ export class EffectList {
       r.poster = false;
     }
     r.image = new ImageData(w, h);
+    r.posterFrame = undefined; // 回屏时画布仍可保留海报，但新分配的 ImageData 没有其像素。
     return true;
   }
 
@@ -376,7 +377,9 @@ export class EffectList {
     while (r.sheetDone < r.sheetTotal) {
       const i = r.sheetDone;
       const fi = performance.now();
-      const { w, h, data } = r.inst.renderFrame(r.steps[i]);
+      const { w, h } = r.inst;
+      const reuse = r.steps[i] === r.posterFrame;
+      const data = reuse ? r.image.data : r.inst.renderFrame(r.steps[i]).data;
       const rowBytes = w * 4;
       const dst = r.buf.data;
       for (let y = 0; y < h; y++) {
@@ -386,7 +389,7 @@ export class EffectList {
       if (!r.frameCov) r.frameCov = new Float64Array(r.sheetTotal);
       r.frameCov[i] = coverage(data);
       r.sheetDone++;
-      this._adapt(r, performance.now() - fi);
+      if (!reuse) this._adapt(r, performance.now() - fi);
       if (r.needRebuild) {
         this._demote(r);
         return true;

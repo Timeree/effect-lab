@@ -179,6 +179,11 @@ try {
   assert.equal(clock.frame, 5, '跳转后先显示指定帧');
   clock.toggle();
   tick(900);
+  assert.equal(clock.raf, 0, '暂停画面就绪后不空转 RAF');
+  clock.seek(5);
+  assert.ok(clock.raf, '暂停中 seek 重新唤醒 RAF');
+  tick(950);
+  assert.equal(clock.raf, 0, '暂停跳帧绘制后再次休眠');
   clock.toggle();
   tick(1100);
   assert.equal(clock.frame, 5, '恢复播放时不计入暂停期间的耗时');
@@ -191,6 +196,9 @@ try {
   preview._tick(175); // 第 2 帧，已累积半帧
   const [first, second] = preview.cache;
   const inst = preview.inst;
+  const gen = preview.gen;
+  preview.configure({ ...inst.p, ...inst.adv });
+  assert.equal(preview.gen, gen, '重复的参数输入不丢弃当前播放缓存');
   preview.configure({ ...inst.p, ...inst.adv, repeat: 3 });
   assert.deepEqual([inst.adv.repeat, inst.total], [3, 30], '整份参数仍更新导出重复次数和总帧数');
   assert.equal(preview.cache[0], first, '仅改重复次数保留已缓存的首帧');
@@ -289,7 +297,7 @@ try {
   assert.equal(hidden.player.last, 0, '页面恢复时从新时钟起步');
   assert.equal(idleTasks.size, 1, '页面恢复后继续暂停帧预取');
   const configuredId = hidden.player.prefetchId;
-  hidden.player.configure({ size: 4 });
+  hidden.player.configure({ size: 24 });
   assert.equal(idleTasks.has(configuredId), false, 'configure 取消待处理空闲任务');
   hidden.player._prefetch(hidden.player.gen);
   const stoppedId = hidden.player.prefetchId;
@@ -320,7 +328,7 @@ try {
   document.hidden = false;
   listeners.get('visibilitychange')();
   const resumedTimer = fallback.player.prefetchId;
-  fallback.player.configure({ size: 4 });
+  fallback.player.configure({ size: 24 });
   assert.equal(fallbackTasks.has(resumedTimer), false, 'configure 取消 fallback 定时器');
   assert.ok(clearedTimers.includes(resumedTimer));
   fallback.player._prefetch(fallback.player.gen);

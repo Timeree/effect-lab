@@ -46,11 +46,17 @@
 - [ ] 全部效果的人工播放观感和非默认参数组合检查；自动播放审计覆盖默认配置的帧推进/像素可见性，不替代人工判断构图与节奏。
 - [x] **列表动效停止态**：本轮浏览器 UX 回归以原始精灵表末帧逐像素比对手动关闭与 `prefers-reduced-motion`；透明原始末帧允许明确空白，恢复从有效首帧重新锚定。
 - [x] **触屏列表缩略图峰值（历史证据）**：常规触屏缩略图由 64px 调至 48px，重特效再降至 32px；4 倍 CPU 节流、120 秒样本的列表队列峰值由基线 112.4ms 降至 49.3ms。桌面/无空闲回调路径及 8 组图集像素对照通过；当前列表停止态另由本轮浏览器 UX 回归覆盖。
-- [ ] 4 倍 CPU 节流下，详情和大图集导出阶段仍有长任务。十个分类代表项的对照运行中，导出阶段峰值由 105ms 降到 85ms；这不是所有场景的耗时上限。详见 [性能复测](VISUAL-REVIEW.md)。
+- [x] **上一轮主线程瓶颈定位**：旧版 4 倍 CPU 节流下，十个分类代表项的对照运行中，导出阶段长任务峰值由 105ms 降到 85ms；这不是所有场景的耗时上限。详见 [性能复测](VISUAL-REVIEW.md)。
 - [x] **完整 `npm run test:browser`**：真实浏览器交互与 browser UX 子集均通过；细节见上方。
 - [x] **上一轮 157 个特效的 all-playback / 压力测试**：修复四个实测高耗时特效的首帧 32px 降档提示后，`node tools/browser-stress.mjs --duration 15000 --all-playback` 以退出码 0 通过；157/157 项均推进且观察到全部定义帧，无浏览器异常；列表滚动/补图长任务 0、`_poster` 峰值 31.8ms、`_pumpStep` 31.9ms、停滚可见海报缺失 0；成功 UI PNG 为 32×16，另测小图集像素差 0、取消后无残留。报告：`/tmp/opencode/effectlab-stress-XblHUu/report.json`。
 - [x] **历史 CI 结果**：提交 `c74def2` 的 GitHub Actions Check 通过；`npm ci`、`npm test`、`check:deep`、构建、真实浏览器回归和提交产物一致性检查均通过。此前提交曾暴露 Chromium profile 清理竞态与启动端点时序问题，已分别加入有限清理重试、自动调试端口和有界诊断等待。
-- [ ] **真实低端移动设备、GPU 峰值和 Worker 渲染**：已执行 `adb devices -l`，当前无连接设备；真机长时间滚动/播放、大尺寸导出内存、GPU 峰值和 Worker 渲染仍未完成。
+- [ ] **真实低端移动设备、GPU 峰值和 Worker 内存**：`adb devices -l` 无连接设备。桌面 Chromium 的主线程长任务和帧间隔不能证明真机帧率、线程内存或 GPU 峰值。
+
+## 流畅性专项（`ccd8cf3` 之后）
+
+- [x] **列表复用**：`test-ui.mjs` 验证入选卡片的海报只算一次，包含完全透明的首帧和非首帧候选；离开预热区释放后，不复用新分配的空缓冲。
+- [x] **播放调度**：`test-player.mjs` 检查暂停后不空转 RAF，跳帧再次唤醒，重复参数不清空缓存。保留原有时钟、原始末帧和交互瞄准检查。
+- [x] **线程与像素**：`browser-ux.mjs` 用 `file://` 加载内联包，`worker-regression.mjs` 对比完整一轮暂停预取、改尺寸后立即导出再改参数的单帧 PNG、切换后的预览、交互最终落点与取消后的原始像素；检查关闭释放线程、取消停在第 2 格、禁止 Worker 后预览与下载可用。`test-exporter.mjs` 模拟异步启动失败，检查重试仍用原始尺寸与种子，进度不重复。
 
 ## 最近回归命令
 
@@ -62,6 +68,7 @@ node tools/test-effect-loops.mjs # 循环回归：477 组
 npm run build
 # 另开终端执行 node server.mjs 5199，供下列浏览器检查访问
 npm run test:browser
+node tools/browser-stress.mjs --interactions --url http://127.0.0.1:5199/
 node tools/browser-stress.mjs --duration 15000 --all-playback --url http://127.0.0.1:5199/
 git diff --check
 ```

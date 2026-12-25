@@ -138,9 +138,12 @@ async function buildProject() {
 
   const [jsBuild, cssBuild] = await Promise.all([
     build({
-      entryPoints: [path.join(root, 'src/ui/app.js')],
+      entryPoints: [path.join(root, 'src/ui/entry.js')],
       bundle: true,
       format: 'iife',
+      // 为整个自包含脚本保留一个函数引用。后台线程直接复用此版本，不二次请求 app.js。
+      banner: { js: '(function effectLabBundle() {' },
+      footer: { js: '})();' },
       target: 'es2020',
       minify: true,
       write: false,

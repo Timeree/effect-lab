@@ -69,7 +69,7 @@ export class SheetView {
     this.canvas.style.height = '0px';
     this.cursor.style.width = '0px';
     this.cursor.style.height = '0px';
-    this.scroll.scrollLeft = 0;
+    // 画布收起后浏览器会将滚动位置钳回起点；这里写 scrollLeft 会同步布局整个弹窗。
     if (this.onInfo) this.onInfo('');
     this.schedule(180);
   }

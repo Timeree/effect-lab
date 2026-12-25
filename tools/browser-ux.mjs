@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import '../src/effects/index.js';
 import { createEffect, listEffects } from '../src/core/index.js';
+import { verifyRenderWorker } from './worker-regression.mjs';
 
 const arg = (name, fallback) => {
   const at = process.argv.indexOf(`--${name}`);
@@ -655,6 +656,13 @@ try {
   assert.deepEqual(exceptions, [], `浏览器未捕获异常：${JSON.stringify(exceptions)}`);
   assert.deepEqual(behavioralFailures, [], `浏览器行为断言失败：${JSON.stringify(behavioralFailures)}`);
   await capture('final.png');
+  stage = '独立 HTML 的 Worker 预览、调参、瞄准、导出、取消和降级';
+  const offline = new URL('../effect-lab.html?debug=1', import.meta.url);
+  await send('Page.navigate', { url: offline.href });
+  await waitFor(`location.href === ${JSON.stringify(offline.href)} && Boolean(window.__fxPlayer)`, '双击离线版启动');
+  const workers = await evaluate(`(${verifyRenderWorker.toString()})()`);
+  assert.deepEqual(exceptions, [], '离线版不得出现未捕获异常');
+  check(stage, workers);
   const report = {
     url: url.href, timeout, effectCountFromSourceRegistry: effectCount, restEffect: restEffect.id,
     viewports, touchScroll, modalLayout, checkpoints, finalLayout, exceptions, output,

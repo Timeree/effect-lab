@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { exportBatch, exportFrame, exportSheet, renderSheetCanvas } from '../src/ui/exporter.js';
-import { defineEffect } from '../src/core/index.js';
+import { createEffect, defineEffect, registerEffect } from '../src/core/index.js';
+import { useWorkerScript } from '../src/ui/worker-client.js';
+import prism from '../src/effects/light/prism.js';
 
 const saved = {
   document: globalThis.document,
   ImageData: globalThis.ImageData,
   createObjectURL: URL.createObjectURL,
   revokeObjectURL: URL.revokeObjectURL,
+  Worker: globalThis.Worker,
+  OffscreenCanvas: globalThis.OffscreenCanvas,
 };
 const canvases = [];
 const anchors = [];
@@ -232,7 +236,41 @@ try {
   await assert.rejects(exportBatch([{ def, params: { value: 5 } }], undefined, { signal: renderAbort.signal }), { name: 'AbortError' });
   putImageDataHook = null;
   assert.equal(anchors.length, renderClicks, '传入的 signal 在逐帧导出中生效');
+
+  // 模拟 Worker 收到任务后才异步失败。降级必须使用请求时的快照，不能读取已修改的现场。
+  const active = createEffect(registerEffect(prism), { size: 128, frames: 4, seed: 13 });
+  const snapshot = active.snapshot(0).data;
+  let terminations = 0, created = 0;
+  globalThis.OffscreenCanvas = class { convertToBlob() {} };
+  globalThis.Worker = class {
+    constructor() { created++; }
+    postMessage(job) {
+      assert.equal(job.params.seed, 13);
+      queueMicrotask(() => {
+        this.onmessage?.({ data: { progress: 1, total: 4 } });
+        this.onerror?.(new Event('error'));
+      });
+    }
+    terminate() { terminations++; }
+  };
+  useWorkerScript(function testWorker() {});
+  const beforeRetry = anchors.length;
+  const retryProgress = [];
+  const retry = exportSheet(active, { onProgress(n) { retryProgress.push(n); } });
+  active.configure({ size: 64, frames: 8, seed: 42 });
+  const retried = await retry;
+  assert.deepEqual([retried.w, retried.h, created, terminations], [512, 128, 1, 1]);
+  assert.deepEqual(canvases.at(-1).images[0].image.data, snapshot, '异步降级仍用旧种子和尺寸');
+  assert.deepEqual(retryProgress, [1, 2, 3, 4], '重试不重复进度');
+  assert.equal(anchors.length, beforeRetry + 1);
+  await exportSheet(createEffect(prism, { size: 128, frames: 4 }));
+  assert.equal(created, 1, '不可用的 Worker 不反复重启');
 } finally {
+  useWorkerScript(null);
+  for (const key of ['Worker', 'OffscreenCanvas']) {
+    if (saved[key] === undefined) delete globalThis[key];
+    else globalThis[key] = saved[key];
+  }
   globalThis.document = saved.document;
   globalThis.ImageData = saved.ImageData;
   URL.createObjectURL = saved.createObjectURL;

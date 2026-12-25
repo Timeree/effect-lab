@@ -67,13 +67,14 @@ try {
 
   // Advance the fallback queue one callback at a time without real 24ms waits.
   const idleQueue = [], startupWork = [];
+  const renderedFrames = Array.from({ length: 12 }, () => []);
   document.createElement = () => ({ getContext:() => ({ putImageData() {} }) });
   const startupRows = Array.from({ length:12 }, (_, i) => ({
     def:{ id:['light.rays', 'exp.116'][i] ?? `ordinary.${i}` },
     anim:i < 8, visible:true, picked:i < 8, top:i * 12, poster:false, sheetDone:0,
     el:{ getBoundingClientRect:() => ({ top:i * 12, bottom:i * 12 + 12 }) },
     inst:{ w:1, h:1, fps:10, frames:16, loop:true,
-      renderFrame(f) { return { w:1, h:1, data:Uint8ClampedArray.of(0,0,0,f * 16) }; },
+      renderFrame(f) { renderedFrames[i].push(f); return { w:1, h:1, data:Uint8ClampedArray.of(0,0,0,f * 16) }; },
     },
     image:new ImageData(1,1), ctx:{ putImageData() {} },
   }));
@@ -103,6 +104,9 @@ try {
   assert.deepEqual(startupWork.slice(6,8), ['light.rays','exp.116'], '已标重卡的首张海报仍先于预热和二次探测');
   assert.equal(startupWork.indexOf('build') + 1, 13, '8 张可见和 4 张预热海报后立即开始建表');
   assert.ok(startup.vis.every(r => r.sheet && !r.posterProbe), '入选卡片完成建表并丢弃候选');
+  for (const frames of renderedFrames.slice(0, 8)) {
+    assert.deepEqual(frames, Array.from({ length: 16 }, (_, f) => f), '海报直接写入精灵表，首帧即使透明也只生成一次');
+  }
   assert.ok(startupRows.slice(8).every(r => r.poster && r.posterFrame > 0 && !r.sheet), '预热区继续改善海报，不建表');
 
   // Four-frame flash.slash starts and ends transparent. Evict it after the
@@ -200,6 +204,22 @@ try {
   assert.equal(rendered.length, 7, '分批扫描所有唯一候选帧');
   assert.equal(probeRow.posterFrame, 6, '分批扫描仍保留覆盖度最高的候选帧');
   assert.ok(uploads.length > 1, '发现更佳候选时更新海报画布');
+  // 已选中的位图不是 renderFrame 的最后一次输出，必须复用保存下来的海报像素。
+  let strip;
+  document.createElement = () => ({ getContext: () => ({ putImageData(img) { strip = img.data; } }) });
+  Object.assign(probeRow.inst, { w:1, h:1, fps:12 });
+  Object.assign(probeList, { _blit() {} });
+  rendered.length = 0;
+  while (probeList._build(probeRow)) {}
+  assert.deepEqual(rendered, [0,1,2,3,4,5,7], '建表跳过已生成的非首帧海报');
+  assert.deepEqual([...strip].filter((_,i) => i % 4 === 3), [0,32,64,96,128,160,192,224]);
+  // 屏外可留着可见海报，但它的 ImageData 已随实例释放，回屏不能用空缓冲冒充。
+  probeRow.canvas = { width:1, height:1 };
+  probeList.rows = [probeRow];
+  probeList._trim();
+  probeRow.def = ordinaryRow.def;
+  ensureList._ensure(probeRow);
+  assert.equal(probeRow.posterFrame, undefined, '新分配的空像素没有可复用帧');
   const staticFrames = [];
   const staticPoster = {
     poster:false, posterProbe:null, slow:false, size:32, cost:0,

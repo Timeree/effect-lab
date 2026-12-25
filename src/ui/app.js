@@ -70,7 +70,12 @@ const el = {
   foldMore: $('#fold-more'), moreCount: $('#more-count'), advSummary: $('#adv-summary'),
 };
 
-const player = new Player(el.canvas, el.wrap, onFrame);
+// 控件和参数状态始终同步；耗时帧尚在计算时，只留下一份最新的连续输入。
+let pendingParams = null;
+const player = new Player(el.canvas, el.wrap, (frame, inst) => {
+  onFrame(frame, inst);
+  flushParams();
+});
 const sheet = new SheetView($('#sheet-scroll'), $('#sheet-inner'), $('#sheet'), $('#sheet-cursor'),
   (f) => { player.playing = false; player.seek(f); },
   (info) => { el.sheetInfo.textContent = info || ''; });
@@ -105,7 +110,12 @@ if (window.matchMedia) {
   else if (reduced.addListener) reduced.addListener(syncMotion);
 }
 
-if (location.search.includes('debug')) { window.__fxList = list; window.__fxSheet = sheet; }
+if (location.search.includes('debug')) {
+  window.__fxList = list;
+  window.__fxSheet = sheet;
+  window.__fxPlayer = player;
+  window.__fxExportSheet = exportSheet;
+}
 
 let fxControls = null, moreControls = null, advControls = null, quickControls = null;
 
@@ -258,7 +268,6 @@ function open(id) {
   list.pause(); // 弹窗打开时列表停止动画
   select(def);
   $('#btn-close').focus({ preventScroll: true });
-  player.start();
   player.fit();
   if (location.hash.slice(1) !== id) setHash(id);
   save();
@@ -276,6 +285,7 @@ function setHash(hash) {
 function close() {
   if (el.modal.classList.contains('hidden')) return;
   cancelRunningExports();
+  if (pendingParams) { pendingParams = null; save(); }
   el.modal.classList.add('hidden');
   document.body.classList.remove('modal-open');
   $('.shell').inert = false;
@@ -310,8 +320,10 @@ function splitSchema(schema) {
 }
 
 function select(def) {
+  pendingParams = null;
   const p = paramsOf(def.id);
   player.setEffect(def, p);
+  player.start();
   el.title.textContent = def.name;
   el.desc.textContent = def.desc || '';
   const cat = CATEGORY_MAP.get(def.category);
@@ -357,19 +369,28 @@ function updateAdvSummary(p) {
   el.advSummary.textContent = `${p.size}px · ${p.frames}帧 · ${Math.round(fps)}fps · ×${p.repeat} · 种子${p.seed}`;
 }
 
-function onParam(key, value) {
+function onParam(key, value, live) {
   const id = state.effectId;
   const p = paramsOf(id);
+  if (p[key] === value) return;
   p[key] = value;
   state.params[id] = p;
+  if (live && player.waiting) { pendingParams = p; return; }
   applyParams(p);
 }
 
+function flushParams() {
+  if (pendingParams) applyParams(pendingParams);
+}
+
 function applyParams(p) {
+  pendingParams = null;
+  const prev = player.inst.adv;
   player.configure(p);
-  syncTransport();
-  updateChips();
-  updateAdvSummary(p);
+  const next = player.inst.adv;
+  if (prev.frames !== next.frames) syncTransport();
+  if (['size', 'frames', 'speed', 'loop', 'repeat'].some(k => prev[k] !== next[k])) updateChips();
+  if (['size', 'frames', 'speed', 'repeat', 'seed'].some(k => prev[k] !== next[k])) updateAdvSummary(p);
   sheet.set(currentDef(), p, player.inst.fit);
   save();
 }
@@ -385,6 +406,7 @@ function syncTransport() {
 }
 
 function setPlayIcon() {
+  if (el.play.getAttribute('aria-label') === (player.playing ? '暂停' : '播放')) return;
   const use = el.play.querySelector('use');
   if (use) use.setAttribute('href', player.playing ? '#i-pause' : '#i-play');
   el.play.dataset.state = player.playing ? 'pause' : 'play';
@@ -452,15 +474,11 @@ function randomize() {
   }
   p.seed = Math.floor(Math.random() * 1000);
   state.params[def.id] = p;
-  player.configure(p);
+  applyParams(p); // 一并提交尚未显示的滑杆值（特别是帧数和时间轴上限）
   for (const f of def.schema) { fxControls.set(f.key, p[f.key]); moreControls.set(f.key, p[f.key]); }
   advControls.set('seed', p.seed);
   quickControls.set('size', p.size);
   quickControls.set('frames', p.frames);
-  updateChips();
-  updateAdvSummary(p);
-  sheet.set(def, p, player.inst.fit);
-  save();
 }
 
 function reset() {
@@ -484,6 +502,7 @@ function sheetLabel(r) {
 async function doExportSheet() {
   if (!player.inst) return;
   if (cancelSheetExport()) { toast('正在取消图集导出…'); return; }
+  flushParams();
   // 与批量导出一样按参数独立取景，避免临时瞄准或后续调参影响分帧渲染。
   const source = player.inst;
   const inst = createEffect(source.def, { ...source.p, ...source.adv });
@@ -514,6 +533,7 @@ async function doExportSheet() {
 
 async function doExportFrame() {
   if (!player.inst || frameExportTask) return;
+  flushParams();
   const task = new AbortController();
   frameExportTask = task;
   // 原生 disabled 会移走键盘焦点，重复激活由上面的任务检查拦截。
@@ -532,6 +552,7 @@ async function doExportFrame() {
 
 function doExportJSON() {
   if (!player.inst) return;
+  flushParams();
   toast(exportJSON(player.inst).name);
 }
 
@@ -580,6 +601,7 @@ document.addEventListener('click', (e) => {
 });
 
 // ---------- 事件 ----------
+window.addEventListener('pagehide', () => { if (pendingParams) save(); });
 el.modal.addEventListener('click', (e) => { if (e.target === el.modal) close(); });
 $('#btn-close').addEventListener('click', close);
 el.fav.addEventListener('click', () => toggleFav(state.effectId));

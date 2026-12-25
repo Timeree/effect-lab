@@ -31,7 +31,7 @@ function normalizeNumeric(value, f, step) {
  * @param root     容器
  * @param schema   [{ key, label, type, min, max, step, options, hint }]
  * @param values   当前值
- * @param onChange (key, value) => void
+ * @param onChange (key, value, live) => void，live 为连续拖动的颜色或滑杆
  * @returns { set(key, value) } 供"重置 / 随机"时回写控件
  */
 export function buildControls(root, schema, values, onChange) {
@@ -41,7 +41,7 @@ export function buildControls(root, schema, values, onChange) {
   for (const f of schema) {
     const v = values[f.key];
     const ref = { f, a: null, b: null, current: v };
-    const emit = (val) => { ref.current = val; onChange(f.key, val); };
+    const emit = (val, live = false) => { ref.current = val; onChange(f.key, val, live); };
     const row = h('div', { class: `ctl ctl-${f.type}` });
     row.append(h('span', { class: 'ctl-label', title: f.hint || f.label }, f.label));
     let a, b;
@@ -49,7 +49,7 @@ export function buildControls(root, schema, values, onChange) {
     if (f.type === 'color') {
       a = h('input', { type: 'color', value: v, 'aria-label': f.label });
       b = h('input', { type: 'text', class: 'ctl-num', value: v, spellcheck: false, maxLength: 7, 'aria-label': f.label + ' 十六进制' });
-      a.addEventListener('input', () => { b.value = a.value; emit(a.value); });
+      a.addEventListener('input', () => { b.value = a.value; emit(a.value, true); });
       b.addEventListener('change', () => {
         let s = b.value.trim();
         if (!s.startsWith('#')) s = '#' + s;
@@ -86,7 +86,7 @@ export function buildControls(root, schema, values, onChange) {
           a.value = x;
           b.value = x;
           styleRange(a, x, f.min, f.max);
-          emit(x);
+          emit(x, true);
         });
         b.addEventListener('change', () => {
           const raw = b.value.trim();

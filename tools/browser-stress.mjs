@@ -1,11 +1,13 @@
 // Chromium CDP 压力检查；不依赖 Playwright。先启动 node server.mjs 5199。
 // node tools/browser-stress.mjs [--duration 120000] [--url http://127.0.0.1:5199/]
+// 加 --interactions 单独测量大尺寸播放、滑杆、暂停预取和瞄准。
 // 触屏视口 + CPU 节流用于可重复压力检查，不能替代真实手机测试。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import EFFECTS from '../src/effects/index.js';
+import { measureInteractions } from './measure-interactions.mjs';
 
 const expectedEffectIDs = EFFECTS.map((effect) => effect.id).sort();
 assert.equal(new Set(expectedEffectIDs).size, expectedEffectIDs.length, '源码特效 ID 必须唯一');
@@ -15,6 +17,8 @@ const arg = (key, fallback) => {
   return i < 0 ? fallback : process.argv[i + 1];
 };
 const duration = Number(arg('duration', 120000));
+const cpuSlowdown = Number(arg('cpu', 4));
+assert.ok(Number.isFinite(cpuSlowdown) && cpuSlowdown >= 1);
 const baseURL = arg('url', 'http://127.0.0.1:5199/');
 const allPlayback = process.argv.includes('--all-playback');
 assert.ok(Number.isFinite(duration) && duration >= 1000);
@@ -50,7 +54,7 @@ const send = (method, params = {}) => new Promise((resolve, reject) => {
     reject(error);
   }
 });
-try {
+async function run() {
   let page;
   const startupDeadline = Date.now() + 10000;
   while (!page && Date.now() < startupDeadline) {
@@ -106,7 +110,7 @@ try {
   await send('Performance.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-  await send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await send('Emulation.setCPUThrottlingRate', { rate: cpuSlowdown });
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: output, eventsEnabled: true });
   await send('Page.navigate', { url: new URL('?debug=1', baseURL).href });
   for (let i = 0; i < 100; i++) {
@@ -118,6 +122,19 @@ try {
   assert.deepEqual([...new Set(browserEffectIDs)].sort(), expectedEffectIDs,
     '浏览器 bundle 特效 ID 必须与当前源码全量 ID 集合严格一致');
   assert.equal(await evaluate('__fxList.maxAnim'), 12, '触屏模式动画上限应为 12');
+  if (process.argv.includes('--interactions')) {
+    await delay(1500);
+    const report = { cpuSlowdown, ...await evaluate(`(${measureInteractions.toString()})()`) };
+    fs.writeFileSync(path.join(output, 'interactions.json'), JSON.stringify({ ...report, errors }, null, 2));
+    console.log(JSON.stringify({ output, ...report, errors }, null, 2));
+    assert.deepEqual(errors, []);
+    assert.ok(report.playback.distinct > 1, '大尺寸预览须实际播放');
+    assert.ok(report.resize.paints > 1 && report.params.paints > 1, '连续拖动期间也须更新预览，不只在停止后绘制');
+    assert.ok(report.aim.paints > 1, '指针移动期间须实际更新画面');
+    assert.deepEqual(report.final, { size: 192, turb: 0.94, frame: 5, paused: true });
+    assert.equal(report.previewDiff, 0, '最后一次输入必须渲染出正确的静态像素');
+    return;
+  }
   await evaluate(`(() => {
     window.stress = { renders: 0, rendersDuringScroll: 0, maxSheets: 0, maxPicked: 0, longTasks: [], renderCosts: {}, uiTaskCosts: {}, sweeps: 0 };
     new PerformanceObserver((list) => {
@@ -268,16 +285,23 @@ try {
   }
   await evaluate(`__fxList.onOpen('light.prism')`);
   await delay(250);
-  await evaluate(`document.querySelector('#btn-export').click()`);
-  await delay(80);
-  const uiCancelRequested = await evaluate(`document.querySelector('#btn-export span').textContent.startsWith('取消导出')`);
-  await evaluate(`document.querySelector('#btn-export').click()`);
-  await evaluate(`document.querySelector('#btn-export').click()`);
-  await delay(60);
-  const restartedLabel = await evaluate(`document.querySelector('#btn-export span').textContent.startsWith('取消导出')`);
-  await evaluate(`document.querySelector('#btn-export').click()`);
-  await delay(120);
-  const uiCancel = await evaluate(`({ requested:${uiCancelRequested}, restarted:${restartedLabel}, label:document.querySelector('#btn-export span').textContent, toast:document.querySelector('#toast').textContent })`);
+  // 观察实际写入的进度后就取消；固定等 60/80ms 可能已下载完，下一次点击反而又启动了一次导出。
+  const uiCancel = await evaluate(`(async () => {
+    const button = document.querySelector('#btn-export'), label = button.querySelector('span');
+    const cancelAfterProgress = () => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => { observer.disconnect(); reject(Error('等待图集进度超时')); }, 10000);
+      const observer = new MutationObserver(() => {
+        if (!/^取消导出 · [1-9]/.test(label.textContent)) return;
+        observer.disconnect(); clearTimeout(timeout);
+        button.click();
+        resolve(label.textContent === '导出图集');
+      });
+      observer.observe(label, { childList: true });
+      button.click();
+    });
+    const requested = await cancelAfterProgress(), restarted = await cancelAfterProgress();
+    return { requested, restarted, label:label.textContent, toast:document.querySelector('#toast').textContent };
+  })()`);
   // Exercise the successful app-button path with a small sheet; the later direct
   // large export below continues to cover the existing pressure limits.
   await evaluate(`__fxList.onOpen('light.prism')`);
@@ -317,8 +341,10 @@ try {
   const largeDownloadStart = downloads.length;
   const exported = await evaluate(`(async () => {
     const { createEffect } = await import('/src/core/index.js');
-    const { default: def } = await import('/src/effects/light/prism.js');
-    const { exportSheet, renderSheetCanvas } = await import('/src/ui/exporter.js');
+    const def = __fxList.byId.get('light.prism').def;
+    const { exportSheet: sourceExport, renderSheetCanvas } = await import('/src/ui/exporter.js');
+    // 走实际构建入口（含 Worker）；旧版没有此调试接口，走原模块。
+    const exportSheet = window.__fxExportSheet ?? sourceExport;
     const small = createEffect(def, { size:64, frames:8, scale:2 }, { fit:false });
     const expected = small.renderSheet();
     const expectedCanvas = document.createElement('canvas');
@@ -343,6 +369,8 @@ try {
     const start = performance.now();
     const result = await exportSheet(inst);
     const ms = performance.now() - start;
+    // 计入末次心跳到下载完成的尾段，不能漏掉最后一段同步阻塞。
+    maxTickGap = Math.max(maxTickGap, performance.now() - lastTick);
     clearInterval(timer);
     const large = createEffect(def, { size:256, frames:30, scale:8, repeat:8 }, { fit:false });
     let rendered = false, rejected = false;
@@ -413,7 +441,7 @@ try {
     }
   })()`);
   Object.assign(exported, largePixels);
-  const report = { emulation: { width:390, height:844, cpuSlowdown:4, duration }, samples, livePlayback, uiCancel, uiDownload: uiDownloadEvidence, exported, downloads, pngs, errors, output };
+  const report = { emulation: { width:390, height:844, cpuSlowdown, duration }, samples, livePlayback, uiCancel, uiDownload: uiDownloadEvidence, exported, downloads, pngs, errors, output };
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ output, exported, pngs, errors }, null, 2));
   assert.equal(errors.length, 0, '浏览器不得出现未捕获异常');
@@ -429,14 +457,20 @@ try {
   assert.equal(exported.largePixelDiff, 0, '落盘大图集须与独立快照最近邻放大后的 RGBA 逐像素一致');
   assert.equal(exported.cancelName, 'AbortError');
   assert.equal(exported.progressAfterCancel, 0, '取消后不得遗留帧任务');
-  assert.ok(exported.heartbeatTicks >= 10, '导出期间 UI 心跳定时器应持续运行');
+  // 20ms 心跳，快速导出不一定够 10 次；仍要求每 40ms 至少一次（至多要求 10 次），并检查最长阻塞。
+  assert.ok(exported.heartbeatTicks >= Math.min(10, Math.floor(exported.ms / 40)), '导出期间 UI 心跳定时器应持续运行');
   assert.ok(exported.maxTickGap < 500, '导出期间主线程应定期响应事件循环');
   assert.equal(uiCancel.requested, true, '图集导出按钮显示取消与进度');
   assert.equal(uiCancel.label, '导出图集', 'UI 取消后恢复按钮标签');
   assert.equal(uiCancel.restarted, true, '取消后可以立即重新开始导出');
+  assert.equal(downloads.length, 2, '已取消任务不得产生额外下载');
   assert.ok(downloads.some((download) => download.guid === uiDownload.guid), 'UI 成功下载必须包含浏览器 completed 事件证据');
   assert.ok(livePlayback.filter((item) => item.advanced).length >= 9, '各分类代表特效应能推进实时播放');
   assert.ok(pngs.some((png) => png.width === 15360 && png.height === 512 && png.signature === '89504e470d0a1a0a'));
+}
+
+try {
+  await run();
 } finally {
   ws?.close();
   chrome.kill();

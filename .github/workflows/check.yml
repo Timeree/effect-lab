@@ -52,6 +52,7 @@ jobs:
 
           npm run test:browser
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            CHROMIUM=google-chrome node tools/browser-stress.mjs --interactions --url http://127.0.0.1:5199/
             CHROMIUM=google-chrome node tools/browser-stress.mjs --duration 15000 --all-playback --url http://127.0.0.1:5199/
           fi
       - name: Verify committed build artifacts
@@ -92,3 +93,4 @@ jobs:
             /tmp/opencode/effectlab-stress-*/report.json
             /tmp/opencode/effectlab-stress-*/list.json
             /tmp/opencode/effectlab-stress-*/playback.json
+            /tmp/opencode/effectlab-stress-*/interactions.json

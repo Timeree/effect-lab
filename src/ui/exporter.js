@@ -1,6 +1,7 @@
 // 导出：横向逐帧 PNG 图集 / 单帧 PNG / JSON 元数据
 // 这里只负责把 core 渲染出的像素数据落成文件，不包含任何特效逻辑。
 import { createEffect } from '../core/index.js';
+import { openRenderer, prefersWorker, renderSettings, requestRender, restoreSettings } from './worker-client.js';
 
 function toCanvas({ w, h, data }) {
   const c = document.createElement('canvas');
@@ -109,9 +110,13 @@ export async function renderSheetCanvas(inst, { signal, onProgress } = {}) {
   assertSize(fw * total, fh);
   let canvas;
   try {
-    canvas = document.createElement('canvas');
-    canvas.width = fw * total;
-    canvas.height = fh;
+    const inWorker = typeof document === 'undefined';
+    if (inWorker) canvas = new OffscreenCanvas(fw * total, fh);
+    else {
+      canvas = document.createElement('canvas');
+      canvas.width = fw * total;
+      canvas.height = fh;
+    }
     const ctx = canvas.getContext('2d', { alpha: true });
     let done = 0;
     let pixels;
@@ -126,7 +131,8 @@ export async function renderSheetCanvas(inst, { signal, onProgress } = {}) {
         done++;
         onProgress?.(done, total);
         checkAbort(signal);
-        if (done < total) await yieldToBrowser();
+        // Worker 可直接连续写入，取消时主线程会终止整个任务。
+        if (!inWorker && done < total) await yieldToBrowser();
       }
     }
     return canvas;
@@ -136,43 +142,56 @@ export async function renderSheetCanvas(inst, { signal, onProgress } = {}) {
   }
 }
 
-/** 导出整张图集（横向帧序列） */
-export async function exportSheet(inst, options = {}) {
+async function exportPNG(inst, frame, { signal, onProgress } = {}) {
+  checkAbort(signal);
+  const sheet = frame == null;
+  const k = Math.max(1, Math.round(inst.adv.scale));
+  const w = inst.w * k * (sheet ? inst.total : 1), h = inst.h * k;
+  assertSize(w, h);
+  const name = baseName(inst) + (sheet ? '' : `_f${String(frame).padStart(2, '0')}`) + '.png';
+  let blob, done = 0;
+  const progress = (n, total) => {
+    if (n <= done) return; // 启动或通信失败后重试，不能重复报告已完成的格数
+    done = n;
+    onProgress?.(n, total);
+  };
+  // 小任务省掉线程启动开销。每次下载独占自己的 Worker，取消不影响预览或其它导出。
+  const worker = (w * h >= 65536 || prefersWorker(inst))
+    && globalThis.OffscreenCanvas?.prototype.convertToBlob && openRenderer(inst.def);
+  if (worker) {
+    const job = { ...renderSettings(inst), png: true, frame };
+    try {
+      const result = await requestRender(worker, job, { signal, onProgress: progress });
+      checkAbort(signal);
+      blob = result?.blob;
+      if (!blob) inst = restoreSettings(job);
+    } finally {
+      worker.terminate();
+    }
+  }
   let canvas;
-  const name = baseName(inst) + '.png';
   try {
-    canvas = await renderSheetCanvas(inst, options);
-    const blob = await canvasToBlob(canvas);
-    checkAbort(options.signal);
+    if (!blob) {
+      if (sheet) canvas = await renderSheetCanvas(inst, { signal, onProgress: progress });
+      else {
+        const fr = renderExportFrame(inst, frame, k);
+        assertSize(fr.w, fr.h);
+        canvas = toCanvas(fr);
+      }
+      blob = await canvasToBlob(canvas);
+    }
+    checkAbort(signal);
     requireBlob(blob);
     download(blob, name);
-    return { name, w: canvas.width, h: canvas.height, bytes: blob.size };
+    return { name, w, h, bytes: blob.size };
   } finally {
     if (canvas) canvas.width = canvas.height = 0;
   }
 }
 
-/** 只导出某一帧 */
-export async function exportFrame(inst, frame, { signal } = {}) {
-  checkAbort(signal);
-  let canvas;
-  try {
-    const k = Math.max(1, Math.round(inst.adv.scale));
-    const w = inst.w * k, h = inst.h * k;
-    assertSize(w, h);
-    const name = `${baseName(inst)}_f${String(frame).padStart(2, '0')}.png`;
-    const fr = renderExportFrame(inst, frame, k);
-    assertSize(fr.w, fr.h);
-    canvas = toCanvas(fr);
-    const blob = await canvasToBlob(canvas);
-    checkAbort(signal);
-    requireBlob(blob);
-    download(blob, name);
-    return { name, w: fr.w, h: fr.h, bytes: blob.size };
-  } finally {
-    if (canvas) canvas.width = canvas.height = 0;
-  }
-}
+/** 导出整张图集（横向帧序列）或一帧。 */
+export const exportSheet = (inst, options) => exportPNG(inst, null, options);
+export const exportFrame = (inst, frame, options) => exportPNG(inst, frame, options);
 
 /** 导出元数据（尺寸、帧数、帧率、循环、参数） */
 export function exportJSON(inst) {
